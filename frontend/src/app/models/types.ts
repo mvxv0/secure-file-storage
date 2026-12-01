@@ -32,6 +32,7 @@ export interface FileMetadata {
   ownerId: string;
   parentFolderId?: string | null;
   version: number;
+  checksum?: string;
   createdAt: string;
   updatedAt: string;
 }

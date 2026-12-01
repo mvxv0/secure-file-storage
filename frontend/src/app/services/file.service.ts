@@ -20,8 +20,16 @@ export class FileService {
     return this.http.post<ApiResponse<FileMetadata>>(this.apiUrl, formData);
   }
 
+  getFileMetadata(fileId: string): Observable<ApiResponse<FileMetadata>> {
+    return this.http.get<ApiResponse<FileMetadata>>(`${this.apiUrl}/${fileId}`);
+  }
+
   downloadFile(fileId: string): Observable<Blob> {
     return this.http.get(`${this.apiUrl}/${fileId}/download`, { responseType: 'blob' });
+  }
+
+  previewFile(fileId: string): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/${fileId}/preview`, { responseType: 'blob' });
   }
 
   renameFile(fileId: string, name: string): Observable<ApiResponse<FileMetadata>> {

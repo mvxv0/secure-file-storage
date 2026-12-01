@@ -79,7 +79,7 @@
             <th>Naziv</th>
             <th style="width: 120px;">Velicina</th>
             <th style="width: 180px;">Poslednja izmena</th>
-            <th style="width: 220px; text-align: right;">Akcije</th>
+            <th style="width: 280px; text-align: right;">Akcije</th>
           </tr>
         </thead>
         <tbody>
@@ -111,7 +111,8 @@
             <td>{{ formatSize(file.size) }}</td>
             <td>{{ file.updatedAt | date:'dd.MM.yyyy HH:mm' }}</td>
             <td class="action-cell">
-              <button class="btn-sm" (click)="openRenameFileModal(file, $event)">Preimenuj</button>
+              <button class="btn-sm" (click)="openPreviewModal(file)">Pregledaj</button>
+              <button class="btn-sm" style="margin-left: 6px;" (click)="openRenameFileModal(file, $event)">Preimenuj</button>
               <button class="btn-sm btn-download" style="margin-left: 6px;" (click)="downloadFile(file)">Preuzmi</button>
             </td>
           </tr>
@@ -369,3 +370,62 @@
 </div>
 
 
+
+<!-- Modal za pregled datoteke i metapodataka (zahtev 1.9) -->
+<div class="modal-backdrop" *ngIf="isPreviewModalOpen()" (click)="closePreviewModal()">
+  <div class="modal-card modal-preview" (click)="$event.stopPropagation()">
+    <div class="notif-modal-header">
+      <h3>📄 {{ previewFileMeta()?.name }}</h3>
+      <button class="btn-sm btn-download" *ngIf="previewFileMeta()" (click)="downloadFile(previewFileMeta()!)">
+        ⬇ Preuzmi
+      </button>
+    </div>
+
+    <!-- Metapodaci datoteke -->
+    <div class="preview-meta-grid" *ngIf="previewFileMeta() as meta">
+      <div><span class="meta-label">Tip:</span> {{ meta.mimeType }}</div>
+      <div><span class="meta-label">Veličina:</span> {{ formatSize(meta.size) }}</div>
+      <div><span class="meta-label">Verzija:</span> v{{ meta.version }}</div>
+      <div><span class="meta-label">Poslednja izmena:</span> {{ meta.updatedAt | date:'dd.MM.yyyy HH:mm' }}</div>
+      <div class="meta-full" *ngIf="meta.checksum">
+        <span class="meta-label">SHA-256 Checksum:</span>
+        <code class="meta-checksum">{{ meta.checksum }}</code>
+      </div>
+    </div>
+
+    <!-- Sadrzaj datoteke -->
+    <div class="preview-content-box">
+      <div *ngIf="isPreviewLoading()" class="notif-empty">
+        Učitavanje sadržaja datoteke...
+      </div>
+
+      <div *ngIf="previewError()" class="alert alert-error">
+        {{ previewError() }}
+      </div>
+
+      <img
+        *ngIf="!isPreviewLoading() && !previewError() && previewKind() === 'image' && previewImageUrl()"
+        [src]="previewImageUrl()"
+        [alt]="previewFileMeta()?.name || 'Pregled slike'"
+        class="preview-image"
+      />
+
+      <pre
+        *ngIf="!isPreviewLoading() && !previewError() && previewKind() === 'text'"
+        class="preview-text"
+      >{{ previewText() }}</pre>
+
+      <div
+        *ngIf="!isPreviewLoading() && !previewError() && previewKind() === 'unsupported'"
+        class="notif-empty"
+      >
+        Pregled sadržaja u pretraživaču je omogućen za tekstualne datoteke i slike.
+        Koristite dugme <strong>Preuzmi</strong> da biste sačuvali ovu datoteku.
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-primary" (click)="closePreviewModal()">Zatvori</button>
+    </div>
+  </div>
+</div>
