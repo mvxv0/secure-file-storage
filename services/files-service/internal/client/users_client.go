@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
+
+	"github.com/mvxv0/secure-file-storage/common/httpclient"
 )
 
 var (
 	ErrUserNotFound            = errors.New("korisnik nije pronadjen u users-service")
 	ErrUsersServiceUnavailable = errors.New("users-service trenutno nije dostupan")
+	ErrUsersServiceTimeout     = errors.New("isteklo je vreme cekanja na odgovor users-service")
 )
 
 // QuotaInfo predstavlja podatak o kvoti korisnika dobijen sinhrono od users-service-a
@@ -35,12 +37,10 @@ type HTTPUsersClient struct {
 	httpClient *http.Client
 }
 
-func NewHTTPUsersClient(baseURL string) *HTTPUsersClient {
+func NewHTTPUsersClient(baseURL string, httpCfg httpclient.Config) *HTTPUsersClient {
 	return &HTTPUsersClient{
-		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		httpClient: &http.Client{
-			Timeout: 5 * time.Second,
-		},
+		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		httpClient: httpclient.NewClient(httpCfg),
 	}
 }
 
@@ -61,6 +61,9 @@ func (c *HTTPUsersClient) GetUserQuota(ctx context.Context, userID string) (*Quo
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if httpclient.IsTimeoutError(err) {
+			return nil, fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+		}
 		return nil, fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
 	}
 	defer resp.Body.Close()
@@ -102,6 +105,9 @@ func (c *HTTPUsersClient) UpdateQuotaUsed(ctx context.Context, userID string, qu
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if httpclient.IsTimeoutError(err) {
+			return fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+		}
 		return fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
 	}
 	defer resp.Body.Close()
