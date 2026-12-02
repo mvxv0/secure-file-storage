@@ -260,7 +260,17 @@ func (h *FileHandler) writeFileError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrQuotaExceeded):
 		httputil.WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, service.ErrUsersServiceUnavailable):
-		httputil.WriteError(w, http.StatusServiceUnavailable, err.Error())
+		httputil.WriteFallback(
+			w,
+			http.StatusServiceUnavailable,
+			"users-service",
+			"Otpremanje datoteke trenutno nije moguce jer servis za proveru kvote (users-service) nije dostupan. Pregled, kreiranje i preimenovanje foldera nastavljaju da rade normalno.",
+			map[string]interface{}{
+				"operation":     "file_upload",
+				"reason":        "quota_service_unavailable",
+				"availableHint": "Pregled, kreiranje i preimenovanje foldera i postojecih datoteka nastavljaju da rade normalno.",
+			},
+		)
 	case errors.Is(err, repository.ErrFileAlreadyExists):
 		httputil.WriteError(w, http.StatusConflict, err.Error())
 	default:

@@ -35,7 +35,10 @@ func (h *NotificationHandler) GetNotifications(w http.ResponseWriter, r *http.Re
 	notifications, err := h.notificationService.GetUserNotifications(r.Context(), claims.UserID)
 	if err != nil {
 		if errors.Is(err, repository.ErrDatabaseNotConnected) {
-			httputil.WriteError(w, http.StatusServiceUnavailable, "Cassandra baza za notifikacije trenutno nije dostupna")
+			httputil.WriteFallback(w, http.StatusServiceUnavailable, "cassandra", "Baza za notifikacije (Cassandra) trenutno nije dostupna. Rad sa folderima i datotekama nastavlja da radi normalno.", map[string]interface{}{
+				"reason":        "database_unavailable",
+				"availableHint": "Rad sa folderima, datotekama i nalogom nastavlja da radi normalno.",
+			})
 			return
 		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Greska pri dobavljanju notifikacija: "+err.Error())
@@ -75,6 +78,12 @@ func (h *NotificationHandler) CreateNotification(w http.ResponseWriter, r *http.
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if errors.Is(err, repository.ErrDatabaseNotConnected) {
+			httputil.WriteFallback(w, http.StatusServiceUnavailable, "cassandra", "Baza za notifikacije (Cassandra) trenutno nije dostupna. Notifikacija nije sacuvana.", map[string]interface{}{
+				"reason": "database_unavailable",
+			})
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Greska pri kreiranju notifikacije: "+err.Error())
 		return
 	}
@@ -97,6 +106,12 @@ func (h *NotificationHandler) SeedNotifications(w http.ResponseWriter, r *http.R
 
 	notifications, err := h.notificationService.SeedForUser(r.Context(), claims.UserID)
 	if err != nil {
+		if errors.Is(err, repository.ErrDatabaseNotConnected) {
+			httputil.WriteFallback(w, http.StatusServiceUnavailable, "cassandra", "Baza za notifikacije (Cassandra) trenutno nije dostupna.", map[string]interface{}{
+				"reason": "database_unavailable",
+			})
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Greska pri popunjavanju baze notifikacijama: "+err.Error())
 		return
 	}
@@ -118,6 +133,12 @@ func (h *NotificationHandler) MarkAllAsRead(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := h.notificationService.MarkAllAsRead(r.Context(), claims.UserID); err != nil {
+		if errors.Is(err, repository.ErrDatabaseNotConnected) {
+			httputil.WriteFallback(w, http.StatusServiceUnavailable, "cassandra", "Baza za notifikacije (Cassandra) trenutno nije dostupna.", map[string]interface{}{
+				"reason": "database_unavailable",
+			})
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Greska pri oznacavanju notifikacija kao procitanih: "+err.Error())
 		return
 	}

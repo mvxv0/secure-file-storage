@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -21,10 +20,9 @@ func newServiceProxy(targetURL string, serviceName string) http.Handler {
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
-	// ako mikroservis nije upaljen, vraca 502 json gresku umesto da srusi gateway
+	// fallback logika kada zavisni mikroservis nije dostupan ili ne odgovori u roku (zahtev 2.6.3 / US 07.08)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		log.Printf("[API-GATEWAY] Greska pri komunikaciji sa %s (%s): %v", serviceName, r.URL.Path, err)
-		commonhttp.WriteError(w, http.StatusBadGateway, fmt.Sprintf("Servis '%s' trenutno nije dostupan", serviceName))
+		HandleServiceFallback(w, r, serviceName, err)
 	}
 	return proxy
 }
