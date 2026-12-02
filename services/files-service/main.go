@@ -81,11 +81,14 @@ func main() {
 	mux.HandleFunc("GET /api/files", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, fileHandler.ListFiles))
 	mux.HandleFunc("/api/files/", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, fileHandler.HandleFileByID))
 
+	// eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05)
+	responseTimeout := httputil.LoadResponseTimeout("FILES_SERVICE_RESPONSE_TIMEOUT_MS", 10000)
+
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      mux,
+		Handler:      httputil.ResponseTimeoutMiddleware(responseTimeout, mux),
 		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		WriteTimeout: responseTimeout + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
