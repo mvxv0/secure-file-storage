@@ -3,14 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/repository"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/service"
+	"github.com/mvxv0/secure-file-storage/services/files-service/internal/storage"
 )
 
 const maxUploadSize = 50 << 20 // 50 MB po pojedinacnom zahtevu
@@ -146,7 +149,34 @@ func (h *FileHandler) HandleFileByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// PATCH /api/files/{id} ili PATCH/PUT/POST /api/files/{id}/rename -> preimenovanje datoteke (zahtev 1.6)
+	// GET /api/files/{id}/content -> dobavljanje binarnog sadrzaja datoteke iz object store-a po contentRef referenci
+	if len(parts) == 2 && parts[1] == "content" && r.Method == http.MethodGet {
+		fileMeta, content, err := h.fileService.GetFileContent(r.Context(), claims.UserID, fileID)
+		if err != nil {
+			h.writeFileError(w, err)
+			return
+		}
+
+		safeName := strings.ReplaceAll(fileMeta.Name, `"`, "")
+		mimeType := fileMeta.MimeType
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		w.Header().Set("Content-Type", mimeType)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Content-Ref", fileMeta.ContentRef)
+		if fileMeta.Checksum != "" {
+			w.Header().Set("X-File-Checksum", fileMeta.Checksum)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(content)
+		return
+	}
+
+	// PATCH /api/files/{id} ili PATCH/PUT/POST /api/files/{id}/rename -> preimenovanje datoteke
 	isRenameRoute := (len(parts) == 1 && r.Method == http.MethodPatch) ||
 		(len(parts) == 2 && parts[1] == "rename" && (r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodPost))
 
@@ -252,13 +282,16 @@ func (h *FileHandler) writeFileError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrDisallowedFileExt):
 		httputil.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, repository.ErrFolderNotFound),
-		errors.Is(err, repository.ErrFileNotFound):
+		errors.Is(err, repository.ErrFileNotFound),
+		errors.Is(err, storage.ErrObjectNotFound):
 		httputil.WriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrParentNotOwned),
 		errors.Is(err, service.ErrFileNotOwned):
 		httputil.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, service.ErrQuotaExceeded):
 		httputil.WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, service.ErrUsersServiceTimeout):
+		httputil.WriteError(w, http.StatusGatewayTimeout, err.Error())
 	case errors.Is(err, service.ErrUsersServiceUnavailable):
 		httputil.WriteError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, repository.ErrFileAlreadyExists):

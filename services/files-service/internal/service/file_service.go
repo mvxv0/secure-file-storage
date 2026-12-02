@@ -25,6 +25,8 @@ var (
 	ErrFileNotOwned            = errors.New("nemate pravo pristupa ili izmene ove datoteke")
 	ErrQuotaExceeded           = errors.New("prekoracena kvota skladista: nemate dovoljno slobodnog prostora")
 	ErrUsersServiceUnavailable = errors.New("users-service trenutno nije dostupan za proveru kvote")
+	ErrUsersServiceTimeout     = errors.New("isteklo je vreme cekanja na users-service pri proveri kvote")
+	ErrFileCorrupted           = errors.New("integritet datoteke je narusen (SHA-256 checksum se ne poklapa)")
 )
 
 // Whitelist dozvoljenih ekstenzija datoteka  (provera tipa datoteke / whitelisting)
@@ -265,6 +267,9 @@ func (s *FileService) checkQuota(ctx context.Context, ownerID string, additional
 	if s.quotaClient != nil {
 		quotaInfo, err := s.quotaClient.GetUserQuota(ctx, ownerID)
 		if err != nil {
+			if errors.Is(err, client.ErrUsersServiceTimeout) {
+				return fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+			}
 			return fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
 		}
 		if quotaInfo.QuotaLimit > 0 {
@@ -307,6 +312,34 @@ func (s *FileService) GetFileMetadata(ctx context.Context, ownerID, fileID strin
 		return nil, ErrFileNotOwned
 	}
 	return file, nil
+}
+
+// GetFileContent pronalazi metapodatke u MongoDB-u, proverava vlasnistvo i cita binarni sadrzaj iz object store-a po ContentRef referenci (zahtev 2.7 / US 06.06)
+func (s *FileService) GetFileContent(ctx context.Context, ownerID, fileID string) (*model.FileMetadata, []byte, error) {
+	file, err := s.GetFileMetadata(ctx, ownerID, fileID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	content, err := s.GetFileContentByRef(ctx, file.ContentRef)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if file.Checksum != "" && CalculateChecksum(content) != file.Checksum {
+		return nil, nil, ErrFileCorrupted
+	}
+
+	return file, content, nil
+}
+
+// GetFileContentByRef pronalazi sadrzaj datoteke u object store-u direktno na osnovu reference (contentRef)
+func (s *FileService) GetFileContentByRef(ctx context.Context, contentRef string) ([]byte, error) {
+	content, err := s.store.GetObject(ctx, contentRef)
+	if err != nil {
+		return nil, fmt.Errorf("greska pri citanju sadrzaja datoteke iz object store-a: %w", err)
+	}
+	return content, nil
 }
 
 // ValidateFileName proverava naziv datoteke i whitelisting ekstenzije (zahtev 1.6 i 2.18)
