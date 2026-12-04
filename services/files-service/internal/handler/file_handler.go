@@ -3,14 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/repository"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/service"
+	"github.com/mvxv0/secure-file-storage/services/files-service/internal/storage"
 )
 
 const maxUploadSize = 50 << 20 // 50 MB po pojedinacnom zahtevu
@@ -135,7 +138,7 @@ func (h *FileHandler) HandleFileByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// GET /api/files/{id}
+	// GET /api/files/{id} -> metapodaci datoteke
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		fileMeta, err := h.fileService.GetFileMetadata(r.Context(), claims.UserID, fileID)
 		if err != nil {
@@ -143,6 +146,59 @@ func (h *FileHandler) HandleFileByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httputil.WriteSuccess(w, http.StatusOK, "Metapodaci datoteke uspesno dobavljeni", fileMeta)
+		return
+	}
+
+	// GET /api/files/{id}/download ili /api/files/{id}/content -> preuzimanje binarnog sadrzaja datoteke iz object store-a (zahtev 1.9 i 2.7)
+	if len(parts) == 2 && (parts[1] == "download" || parts[1] == "content") && r.Method == http.MethodGet {
+		fileMeta, content, err := h.fileService.GetFileContent(r.Context(), claims.UserID, fileID)
+		if err != nil {
+			h.writeFileError(w, err)
+			return
+		}
+
+		safeName := strings.ReplaceAll(fileMeta.Name, `"`, "")
+		mimeType := fileMeta.MimeType
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		w.Header().Set("Content-Type", mimeType)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Content-Ref", fileMeta.ContentRef)
+		if fileMeta.Checksum != "" {
+			w.Header().Set("X-File-Checksum", fileMeta.Checksum)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(content)
+		return
+	}
+
+	// GET /api/files/{id}/preview - pregled tekstualnih datoteka i slika u pretrazivacu
+	if len(parts) == 2 && parts[1] == "preview" && r.Method == http.MethodGet {
+		fileMeta, content, category, err := h.fileService.GetFilePreview(r.Context(), claims.UserID, fileID)
+		if err != nil {
+			h.writeFileError(w, err)
+			return
+		}
+
+		safeName := strings.ReplaceAll(fileMeta.Name, `"`, "")
+		mimeType := fileMeta.MimeType
+		if category == "text" {
+			mimeType = "text/plain; charset=utf-8"
+		} else if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		w.Header().Set("Content-Type", mimeType)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Preview-Category", category)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(content)
 		return
 	}
 
@@ -252,13 +308,18 @@ func (h *FileHandler) writeFileError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrDisallowedFileExt):
 		httputil.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, repository.ErrFolderNotFound),
-		errors.Is(err, repository.ErrFileNotFound):
+		errors.Is(err, repository.ErrFileNotFound),
+		errors.Is(err, storage.ErrObjectNotFound):
 		httputil.WriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrParentNotOwned),
 		errors.Is(err, service.ErrFileNotOwned):
 		httputil.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, service.ErrQuotaExceeded):
 		httputil.WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, service.ErrUsersServiceTimeout):
+		httputil.WriteError(w, http.StatusGatewayTimeout, err.Error())
+	case errors.Is(err, service.ErrPreviewNotSupported):
+		httputil.WriteError(w, http.StatusUnsupportedMediaType, err.Error())
 	case errors.Is(err, service.ErrUsersServiceUnavailable):
 		httputil.WriteFallback(
 			w,

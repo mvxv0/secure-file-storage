@@ -21,7 +21,7 @@ func IsDependencyUnavailable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, ErrUsersServiceUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, ErrUsersServiceUnavailable) || errors.Is(err, ErrUsersServiceTimeout) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var netErr net.Error

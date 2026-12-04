@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -9,22 +10,36 @@ import (
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/env"
+	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	commonhttp "github.com/mvxv0/secure-file-storage/common/httputil"
 )
 
 // kreira reverse proxy koji prosledjuje zahteve sa api-gateway-a na odgovarajuci mikroservis
-func newServiceProxy(targetURL string, serviceName string) http.Handler {
+// uz centralno konfigurisan HTTP transport i kontrolisanu obradu isteka vremena
+func newServiceProxy(targetURL string, serviceName string, transport http.RoundTripper, timeout time.Duration) http.Handler {
 	parsedURL, err := url.Parse(targetURL)
 	if err != nil {
 		log.Fatalf("Nevalidan URL za %s (%s): %v", serviceName, targetURL, err)
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
+	if transport != nil {
+		proxy.Transport = transport
+	}
 	// fallback logika kada zavisni mikroservis nije dostupan ili ne odgovori u roku (zahtev 2.6.3 / US 07.08)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		HandleServiceFallback(w, r, serviceName, err)
 	}
-	return proxy
+
+	if timeout <= 0 {
+		return proxy
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		proxy.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func main() {
@@ -36,7 +51,7 @@ func main() {
 	frontendURL := env.GetString("FRONTEND_URL", "https://localhost:4200")
 	jwtSecret := env.GetString("JWT_SECRET", "dev-secret-key-promeni-u-produkciji")
 
-	// HTTPS / TLS konfiguracija izmedju klijentske aplikacije i API Gateway-a 
+	// HTTPS / TLS konfiguracija izmedju klijentske aplikacije i API Gateway-a
 	tlsEnabled := strings.ToLower(env.GetString("TLS_ENABLED", "true")) != "false"
 	tlsCertFile := env.GetString("TLS_CERT_FILE", "certs/gateway.crt")
 	tlsKeyFile := env.GetString("TLS_KEY_FILE", "certs/gateway.key")
@@ -69,12 +84,16 @@ func main() {
 		})
 	})
 
+	// centralna konfiguracija HTTP klijenta / transporta za pozive ka mikroservisima (zahtev 2.6.1 / US 07.07)
+	httpClientCfg := httpclient.LoadConfigFromEnv()
+	proxyTransport := httpclient.NewTransport(httpClientCfg)
+
 	// inicijalizacija proxy-ja za svaki mikroservis
-	usersProxy := newServiceProxy(usersURL, "users-service")
-	filesProxy := newServiceProxy(filesURL, "files-service")
-	sharingProxy := newServiceProxy(sharingURL, "sharing-service")
-	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service")
-	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service")
+	usersProxy := newServiceProxy(usersURL, "users-service", proxyTransport, httpClientCfg.Timeout)
+	filesProxy := newServiceProxy(filesURL, "files-service", proxyTransport, httpClientCfg.Timeout)
+	sharingProxy := newServiceProxy(sharingURL, "sharing-service", proxyTransport, httpClientCfg.Timeout)
+	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service", proxyTransport, httpClientCfg.Timeout)
+	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service", proxyTransport, httpClientCfg.Timeout)
 
 	// mapiranje ruta: sve sto stigne na /api/auth/* i /api/users/* ide na users-service (:8081)
 	mux.Handle("/api/auth/", usersProxy)
@@ -98,16 +117,23 @@ func main() {
 	mux.Handle("/api/analytics/", analyticsProxy)
 	mux.Handle("/api/analytics", analyticsProxy)
 
+	// eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05)
+	responseTimeout := commonhttp.LoadResponseTimeout("API_GATEWAY_RESPONSE_TIMEOUT_MS", 10000)
+
 	handlerChain := commonhttp.CORSMiddleware(
 		frontendURL,
-		SecurityAndMethodMiddleware(rateLimiter.Middleware(mux)),
+		SecurityAndMethodMiddleware(
+			rateLimiter.Middleware(
+				commonhttp.ResponseTimeoutMiddleware(responseTimeout, mux),
+			),
+		),
 	)
 
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      handlerChain,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: responseTimeout + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
