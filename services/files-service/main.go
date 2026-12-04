@@ -72,7 +72,7 @@ func main() {
 	folderRepo := repository.NewFolderRepository(mongoDB.DB)
 	fileRepo := repository.NewFileRepository(mongoDB.DB)
 
-	usersClient := client.NewHTTPUsersClient(cfg.UsersServiceURL, cfg.HTTPClient)
+	usersClient := client.NewFallbackQuotaClient(client.NewHTTPUsersClient(cfg.UsersServiceURL, cfg.HTTPClient))
 
 	folderService := service.NewFolderService(folderRepo)
 	fileService := service.NewFileService(fileRepo, folderRepo, fileStore, usersClient, cfg.DefaultStorageQuota)

@@ -63,6 +63,9 @@
     </div>
 
     <!-- Obavestenja -->
+    <div *ngIf="degradedNotice()" class="alert alert-error" style="background-color: #fef7e0; color: #8a5300; border-color: #f9d876;">
+      ⚠ {{ degradedNotice() }}
+    </div>
     <div *ngIf="errorMessage()" class="alert alert-error">
       {{ errorMessage() }}
     </div>
@@ -180,11 +183,15 @@
       Učitavanje notifikacija iz Cassandra baze...
     </div>
 
-    <div *ngIf="!isNotificationsLoading() && notifications().length === 0" class="notif-empty">
+    <div *ngIf="!isNotificationsLoading() && notificationsError()" class="alert alert-error">
+      {{ notificationsError() }}
+    </div>
+
+    <div *ngIf="!isNotificationsLoading() && !notificationsError() && notifications().length === 0" class="notif-empty">
       Nemate nijednu notifikaciju.
     </div>
 
-    <div class="notif-list" *ngIf="!isNotificationsLoading() && notifications().length > 0">
+    <div class="notif-list" *ngIf="!isNotificationsLoading() && !notificationsError() && notifications().length > 0">
       <div
         *ngFor="let n of notifications()"
         class="notif-item"
@@ -264,8 +271,10 @@
       </button>
     </div>
 
+    <div *ngIf="adminError()" class="alert alert-error">{{ adminError() }}</div>
+
     <!-- Tab 1: Zahtevi za povecanje kvote -->
-    <div *ngIf="adminTab() === 'requests'" class="admin-table-wrap">
+    <div *ngIf="adminTab() === 'requests' && !adminError()" class="admin-table-wrap">
       <div *ngIf="adminQuotaRequests().length === 0" class="notif-empty">
         Nema pristiglih zahteva za povećanje kvote.
       </div>
@@ -298,7 +307,7 @@
     </div>
 
     <!-- Tab 2: Svi korisnici sa kvotom i zauzecem -->
-    <div *ngIf="adminTab() === 'users'" class="admin-table-wrap">
+    <div *ngIf="adminTab() === 'users' && !adminError()" class="admin-table-wrap">
       <table class="content-table">
         <thead>
           <tr>

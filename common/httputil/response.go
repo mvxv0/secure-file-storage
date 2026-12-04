@@ -34,6 +34,31 @@ func WriteError(w http.ResponseWriter, status int, errMsg string) {
 	})
 }
 
+// WriteFallback vraca kontrolisan odgovor kada zavisni servis nije dostupan (zahtev 2.6.3 / US 07.08).
+// Postavlja X-Fallback-Applied zaglavlje i uvek vraca success: false kako sistem nikada ne bi lazno prijavio uspeh.
+func WriteFallback(w http.ResponseWriter, status int, unavailableService string, errMsg string, details map[string]interface{}) {
+	w.Header().Set("X-Fallback-Applied", "true")
+	if unavailableService != "" {
+		w.Header().Set("X-Unavailable-Service", unavailableService)
+	}
+
+	payload := map[string]interface{}{
+		"fallback":           true,
+		"degraded":           true,
+		"unavailableService": unavailableService,
+		"retryable":          true,
+	}
+	for k, v := range details {
+		payload[k] = v
+	}
+
+	WriteJSON(w, status, APIResponse{
+		Success: false,
+		Error:   errMsg,
+		Data:    payload,
+	})
+}
+
 func CORSMiddleware(allowedOrigin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqOrigin := r.Header.Get("Origin")

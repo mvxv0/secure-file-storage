@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -27,14 +26,9 @@ func newServiceProxy(targetURL string, serviceName string, transport http.RoundT
 	if transport != nil {
 		proxy.Transport = transport
 	}
-	// ako mikroservis ne odgovori na vreme vraca 504, a ako nije dostupan vraca 502 json gresku
+	// fallback logika kada zavisni mikroservis nije dostupan ili ne odgovori u roku (zahtev 2.6.3 / US 07.08)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		log.Printf("[API-GATEWAY] Greska pri komunikaciji sa %s (%s): %v", serviceName, r.URL.Path, err)
-		if httpclient.IsTimeoutError(err) {
-			commonhttp.WriteError(w, http.StatusGatewayTimeout, fmt.Sprintf("Isteklo je vreme cekanja na odgovor servisa '%s'", serviceName))
-			return
-		}
-		commonhttp.WriteError(w, http.StatusBadGateway, fmt.Sprintf("Servis '%s' trenutno nije dostupan", serviceName))
+		HandleServiceFallback(w, r, serviceName, err)
 	}
 
 	if timeout <= 0 {

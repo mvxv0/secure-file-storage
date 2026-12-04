@@ -65,6 +65,7 @@ export class DriveComponent implements OnInit {
   notifications = signal<NotificationItem[]>([]);
   isNotificationsOpen = signal<boolean>(false);
   isNotificationsLoading = signal<boolean>(false);
+  notificationsError = signal<string | null>(null);
 
   // Kvota skladista (RK zahtev + Admin panel)
   isQuotaModalOpen = signal<boolean>(false);
@@ -79,10 +80,12 @@ export class DriveComponent implements OnInit {
   adminUsers = signal<User[]>([]);
   adminQuotaRequests = signal<QuotaRequest[]>([]);
   isAdminLoading = signal<boolean>(false);
+  adminError = signal<string | null>(null);
 
   // Poruke i status
   errorMessage = signal<string | null>(null);
   successMessage = signal<string | null>(null);
+  degradedNotice = signal<string | null>(null);
   isLoading = signal<boolean>(false);
 
   constructor(
@@ -106,6 +109,16 @@ export class DriveComponent implements OnInit {
         if (res.success && res.data) {
           this.user.set(res.data);
           localStorage.setItem('auth_user', JSON.stringify(res.data));
+          this.degradedNotice.set(null);
+        }
+      },
+      error: (err) => {
+        // Fallback: ako users-service trenutno nije dostupan, prikazujemo poslednje poznate podatke naloga
+        // dok pregled i upravljanje folderima nastavljaju da rade (US 07.08 / 2.6.3)
+        if (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504) {
+          this.degradedNotice.set(
+            err.error?.error || 'Servis za korisnike trenutno nije dostupan. Prikazani su sacuvani podaci naloga; rad sa postojecim folderima nastavlja da radi.'
+          );
         }
       }
     });
@@ -132,6 +145,11 @@ export class DriveComponent implements OnInit {
         if (res.success && res.data) {
           this.myQuotaRequests.set(res.data);
         }
+      },
+      error: (err) => {
+        this.quotaModalError.set(
+          err.error?.error || 'Servis za kvote trenutno nije dostupan. Pokusajte ponovo kasnije.'
+        );
       }
     });
   }
@@ -171,6 +189,7 @@ export class DriveComponent implements OnInit {
 
   loadAdminData(): void {
     this.isAdminLoading.set(true);
+    this.adminError.set(null);
     this.quotaService.getAllQuotaRequests().subscribe({
       next: (res) => {
         this.isAdminLoading.set(false);
@@ -178,7 +197,12 @@ export class DriveComponent implements OnInit {
           this.adminQuotaRequests.set(res.data);
         }
       },
-      error: () => this.isAdminLoading.set(false)
+      error: (err) => {
+        this.isAdminLoading.set(false);
+        this.adminError.set(
+          err.error?.error || 'Servis za korisnike trenutno nije dostupan. Nije moguce ucitati zahteve za kvotu.'
+        );
+      }
     });
 
     this.quotaService.getAllUsers().subscribe({
@@ -186,6 +210,11 @@ export class DriveComponent implements OnInit {
         if (res.success && res.data) {
           this.adminUsers.set(res.data);
         }
+      },
+      error: (err) => {
+        this.adminError.set(
+          err.error?.error || 'Servis za korisnike trenutno nije dostupan. Nije moguce ucitati listu korisnika.'
+        );
       }
     });
   }
@@ -229,6 +258,7 @@ export class DriveComponent implements OnInit {
 
   loadNotifications(markReadAfterLoad = false): void {
     this.isNotificationsLoading.set(true);
+    this.notificationsError.set(null);
     this.notificationService.getNotifications().subscribe({
       next: (res) => {
         this.isNotificationsLoading.set(false);
@@ -239,8 +269,11 @@ export class DriveComponent implements OnInit {
           }
         }
       },
-      error: () => {
+      error: (err) => {
         this.isNotificationsLoading.set(false);
+        this.notificationsError.set(
+          err.error?.error || 'Servis za notifikacije trenutno nije dostupan. Upravljanje folderima i datotekama nastavlja da radi normalno.'
+        );
       }
     });
   }
