@@ -70,9 +70,9 @@ services:
     networks:
       - backend
 
-  # minio S3-kompatibilni object store za sadrzaj datoteka (zahtev 2.7 / US 06.06)
+  # minio S3-kompatibilni object store za sadrzaj datoteka (pgsty/silo je open-source MinIO fork jer je minio/minio uklonjen sa Docker Hub-a)
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo:latest
     container_name: gdrive-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -85,7 +85,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "silo", "healthcheck", "ready"]
       interval: 5s
       timeout: 5s
       retries: 20

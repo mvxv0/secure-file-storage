@@ -26,6 +26,7 @@ var (
 	ErrQuotaExceeded           = errors.New("prekoracena kvota skladista: nemate dovoljno slobodnog prostora")
 	ErrUsersServiceUnavailable = errors.New("users-service trenutno nije dostupan za proveru kvote")
 	ErrUsersServiceTimeout     = errors.New("isteklo je vreme cekanja na users-service pri proveri kvote")
+	ErrPreviewNotSupported     = errors.New("pregled u pretrazivacu je podrzan samo za tekstualne datoteke i slike")
 	ErrFileCorrupted           = errors.New("integritet datoteke je narusen (SHA-256 checksum se ne poklapa)")
 )
 
@@ -314,7 +315,44 @@ func (s *FileService) GetFileMetadata(ctx context.Context, ownerID, fileID strin
 	return file, nil
 }
 
-// GetFileContent pronalazi metapodatke u MongoDB-u, proverava vlasnistvo i cita binarni sadrzaj iz object store-a po ContentRef referenci (zahtev 2.7 / US 06.06)
+var previewTextExtensions = map[string]bool{
+	".txt":  true,
+	".md":   true,
+	".csv":  true,
+	".json": true,
+	".xml":  true,
+}
+
+var previewImageExtensions = map[string]bool{
+	".png":  true,
+	".jpg":  true,
+	".jpeg": true,
+	".gif":  true,
+	".webp": true,
+	".svg":  true,
+}
+
+// GetPreviewCategory odredjuje da li je datoteka podrzana za pregled u pretrazivacu ("text", "image" ili "")
+func GetPreviewCategory(fileName, mimeType string) string {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(fileName)))
+	if previewImageExtensions[ext] {
+		return "image"
+	}
+	if previewTextExtensions[ext] {
+		return "text"
+	}
+
+	mimeLower := strings.ToLower(strings.TrimSpace(mimeType))
+	if strings.HasPrefix(mimeLower, "image/") {
+		return "image"
+	}
+	if strings.HasPrefix(mimeLower, "text/") || mimeLower == "application/json" || mimeLower == "application/xml" {
+		return "text"
+	}
+	return ""
+}
+
+// GetFileContent proverava pravo pristupa, cita binarni sadrzaj datoteke iz object store-a i proverava SHA-256 integritet (zahtev 1.9 i 2.7)
 func (s *FileService) GetFileContent(ctx context.Context, ownerID, fileID string) (*model.FileMetadata, []byte, error) {
 	file, err := s.GetFileMetadata(ctx, ownerID, fileID)
 	if err != nil {
@@ -340,6 +378,30 @@ func (s *FileService) GetFileContentByRef(ctx context.Context, contentRef string
 		return nil, fmt.Errorf("greska pri citanju sadrzaja datoteke iz object store-a: %w", err)
 	}
 	return content, nil
+}
+
+// GetFilePreview proverava pravo pristupa i da li je tip podrzan za pregled (tekst/slika), pa vraca sadrzaj (zahtev 1.9)
+func (s *FileService) GetFilePreview(ctx context.Context, ownerID, fileID string) (*model.FileMetadata, []byte, string, error) {
+	file, err := s.GetFileMetadata(ctx, ownerID, fileID)
+	if err != nil {
+		return nil, nil, "", err
+	}
+
+	category := GetPreviewCategory(file.Name, file.MimeType)
+	if category == "" {
+		return nil, nil, "", ErrPreviewNotSupported
+	}
+
+	content, err := s.store.GetObject(ctx, file.ContentRef)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("greska pri citanju sadrzaja datoteke iz skladista: %w", err)
+	}
+
+	if file.Checksum != "" && CalculateChecksum(content) != file.Checksum {
+		return nil, nil, "", ErrFileCorrupted
+	}
+
+	return file, content, category, nil
 }
 
 // ValidateFileName proverava naziv datoteke i whitelisting ekstenzije (zahtev 1.6 i 2.18)
