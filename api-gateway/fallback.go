@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
 	commonhttp "github.com/mvxv0/secure-file-storage/common/httputil"
 )
 
@@ -66,7 +67,12 @@ func HandleServiceFallback(w http.ResponseWriter, r *http.Request, serviceName s
 	reason := "service_unavailable"
 	msg := fmt.Sprintf("%s trenutno nije dostupan. %s", meta.displayName, meta.availableHint)
 
-	if isTimeoutError(err) {
+	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
+		status = http.StatusServiceUnavailable
+		reason = "circuit_open"
+		msg = fmt.Sprintf("%s je privremeno izolovan (Circuit Breaker je otvoren zbog ucestalih gresaka). %s", meta.displayName, meta.availableHint)
+		w.Header().Set("X-Circuit-Breaker", string(circuitbreaker.StateOpen))
+	} else if isTimeoutError(err) {
 		status = http.StatusGatewayTimeout
 		reason = "timeout"
 		msg = fmt.Sprintf("%s nije odgovorio u predvidjenom vremenu. %s", meta.displayName, meta.availableHint)

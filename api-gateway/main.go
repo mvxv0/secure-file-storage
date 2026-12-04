@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -9,24 +10,59 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
 	"github.com/mvxv0/secure-file-storage/common/env"
 	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	commonhttp "github.com/mvxv0/secure-file-storage/common/httputil"
 )
 
+// circuitBreakerTransport obavija HTTP transport i stiti pozive ka mikroservisu Circuit Breaker obrascem
+type circuitBreakerTransport struct {
+	base http.RoundTripper
+	cb   *circuitbreaker.CircuitBreaker
+}
+
+func (t *circuitBreakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.cb != nil && !t.cb.Allow() {
+		return nil, circuitbreaker.ErrCircuitOpen
+	}
+
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		if t.cb != nil && !errors.Is(err, context.Canceled) {
+			t.cb.RecordFailure()
+		}
+		return nil, err
+	}
+
+	if t.cb != nil {
+		if resp.StatusCode >= http.StatusInternalServerError {
+			t.cb.RecordFailure()
+		} else {
+			t.cb.RecordSuccess()
+		}
+	}
+	return resp, nil
+}
+
 // kreira reverse proxy koji prosledjuje zahteve sa api-gateway-a na odgovarajuci mikroservis
-// uz centralno konfigurisan HTTP transport i kontrolisanu obradu isteka vremena
-func newServiceProxy(targetURL string, serviceName string, transport http.RoundTripper, timeout time.Duration) http.Handler {
+// uz centralno konfigurisan HTTP transport, Circuit Breaker zastitu i kontrolisanu obradu gresaka
+func newServiceProxy(targetURL string, serviceName string, transport http.RoundTripper, timeout time.Duration, cb *circuitbreaker.CircuitBreaker) http.Handler {
 	parsedURL, err := url.Parse(targetURL)
 	if err != nil {
 		log.Fatalf("Nevalidan URL za %s (%s): %v", serviceName, targetURL, err)
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
-	if transport != nil {
-		proxy.Transport = transport
+	baseTransport := transport
+	if baseTransport == nil {
+		baseTransport = http.DefaultTransport
 	}
-	// fallback logika kada zavisni mikroservis nije dostupan ili ne odgovori u roku (zahtev 2.6.3 / US 07.08)
+	proxy.Transport = &circuitBreakerTransport{
+		base: baseTransport,
+		cb:   cb,
+	}
+	// fallback logika kada zavisni mikroservis nije dostupan, ne odgovori u roku ili je Circuit Breaker otvoren
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		HandleServiceFallback(w, r, serviceName, err)
 	}
@@ -71,29 +107,44 @@ func main() {
 
 	mux := http.NewServeMux()
 
+	// centralna konfiguracija HTTP klijenta / transporta za pozive ka mikroservisima (zahtev 2.6.1 / US 07.07)
+	httpClientCfg := httpclient.LoadConfigFromEnv()
+	proxyTransport := httpclient.NewTransport(httpClientCfg)
+
+	// po jedan Circuit Breaker za svaki mikroservis (zahtev 2.6.4)
+	cbCfg := circuitbreaker.LoadConfigFromEnv()
+	serviceBreakers := map[string]*circuitbreaker.CircuitBreaker{
+		"users-service":         circuitbreaker.New("users-service", cbCfg),
+		"files-service":         circuitbreaker.New("files-service", cbCfg),
+		"sharing-service":       circuitbreaker.New("sharing-service", cbCfg),
+		"notifications-service": circuitbreaker.New("notifications-service", cbCfg),
+		"analytics-service":     circuitbreaker.New("analytics-service", cbCfg),
+	}
+
 	// health check ruta za sam api-gateway (GET https://localhost:8080/health)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		protocol := "http"
 		if r.TLS != nil {
 			protocol = "https"
 		}
-		commonhttp.WriteSuccess(w, http.StatusOK, "api-gateway je aktivan", map[string]string{
-			"service":  "api-gateway",
-			"protocol": protocol,
-			"time":     time.Now().Format(time.RFC3339),
+		cbStats := make(map[string]circuitbreaker.Stats, len(serviceBreakers))
+		for name, cb := range serviceBreakers {
+			cbStats[name] = cb.Stats()
+		}
+		commonhttp.WriteSuccess(w, http.StatusOK, "api-gateway je aktivan", map[string]interface{}{
+			"service":         "api-gateway",
+			"protocol":        protocol,
+			"time":            time.Now().Format(time.RFC3339),
+			"circuitBreakers": cbStats,
 		})
 	})
 
-	// centralna konfiguracija HTTP klijenta / transporta za pozive ka mikroservisima (zahtev 2.6.1 / US 07.07)
-	httpClientCfg := httpclient.LoadConfigFromEnv()
-	proxyTransport := httpclient.NewTransport(httpClientCfg)
-
 	// inicijalizacija proxy-ja za svaki mikroservis
-	usersProxy := newServiceProxy(usersURL, "users-service", proxyTransport, httpClientCfg.Timeout)
-	filesProxy := newServiceProxy(filesURL, "files-service", proxyTransport, httpClientCfg.Timeout)
-	sharingProxy := newServiceProxy(sharingURL, "sharing-service", proxyTransport, httpClientCfg.Timeout)
-	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service", proxyTransport, httpClientCfg.Timeout)
-	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service", proxyTransport, httpClientCfg.Timeout)
+	usersProxy := newServiceProxy(usersURL, "users-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["users-service"])
+	filesProxy := newServiceProxy(filesURL, "files-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["files-service"])
+	sharingProxy := newServiceProxy(sharingURL, "sharing-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["sharing-service"])
+	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["notifications-service"])
+	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["analytics-service"])
 
 	// mapiranje ruta: sve sto stigne na /api/auth/* i /api/users/* ide na users-service (:8081)
 	mux.Handle("/api/auth/", usersProxy)
