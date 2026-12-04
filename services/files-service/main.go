@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
+	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/client"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/config"
@@ -33,8 +34,36 @@ func main() {
 		}()
 	}
 
-	// lokalno skladiste za binarni sadrzaj datoteka
-	fileStore := storage.NewLocalStore(cfg.StorageDir)
+	// inicijalizacija object store-a za binarni sadrzaj datoteka (MinIO po podrazumevanoj konfiguraciji
+	var fileStore storage.ObjectStore
+	storageType := cfg.StorageBackend
+	if storageType == "local" {
+		fileStore = storage.NewLocalStore(cfg.StorageDir)
+		log.Printf("[FILES-SERVICE] Koristi se lokalno skladiste (%s)", cfg.StorageDir)
+	} else {
+		storageType = "minio"
+		initCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTPClient.Timeout)
+		minioStore, minioErr := storage.NewMinioStore(initCtx, storage.MinioConfig{
+			Endpoint:  cfg.MinioEndpoint,
+			AccessKey: cfg.MinioAccessKey,
+			SecretKey: cfg.MinioSecretKey,
+			Bucket:    cfg.MinioBucket,
+			UseSSL:    cfg.MinioUseSSL,
+		}, httpclient.NewTransport(cfg.HTTPClient))
+		cancel()
+
+		if minioErr != nil {
+			log.Printf("[FILES-SERVICE] Upozorenje pri inicijalizaciji MinIO object store-a (%v). Bucket ce biti proveren pri prvom zahtevu.", minioErr)
+		} else {
+			log.Printf("[FILES-SERVICE] Uspesno povezan na MinIO object store (%s, bucket: '%s')", cfg.MinioEndpoint, cfg.MinioBucket)
+		}
+		if minioStore != nil {
+			fileStore = minioStore
+		} else {
+			storageType = "local"
+			fileStore = storage.NewLocalStore(cfg.StorageDir)
+		}
+	}
 
 	if mongoDB == nil {
 		mongoDB = &database.MongoDB{}
@@ -43,7 +72,7 @@ func main() {
 	folderRepo := repository.NewFolderRepository(mongoDB.DB)
 	fileRepo := repository.NewFileRepository(mongoDB.DB)
 
-	usersClient := client.NewHTTPUsersClient(cfg.UsersServiceURL)
+	usersClient := client.NewHTTPUsersClient(cfg.UsersServiceURL, cfg.HTTPClient)
 
 	folderService := service.NewFolderService(folderRepo)
 	fileService := service.NewFileService(fileRepo, folderRepo, fileStore, usersClient, cfg.DefaultStorageQuota)
@@ -63,20 +92,29 @@ func main() {
 			mongoStatus = "disconnected"
 		}
 
+		objectStoreStatus := "connected"
+		if healthStore, ok := fileStore.(storage.HealthCheckableStore); ok {
+			if err := healthStore.Ping(ctx); err != nil {
+				objectStoreStatus = "disconnected"
+			}
+		}
+
 		httputil.WriteSuccess(w, http.StatusOK, "files-service je aktivan", map[string]string{
-			"service": "files-service",
-			"mongodb": mongoStatus,
-			"time":    time.Now().Format(time.RFC3339),
+			"service":        "files-service",
+			"mongodb":        mongoStatus,
+			"storageBackend": storageType,
+			"objectStore":    objectStoreStatus,
+			"time":           time.Now().Format(time.RFC3339),
 		})
 	})
 
-	// rute za upravljanje folderima i preimenovanje uz kontrolu pristupa po ulozi (zahtev 1.4, 1.6 i 2.17 / US 09.01)
+	// rute za upravljanje folderima i preimenovanje uz kontrolu pristupa po ulozi
 	rkOrAdmin := []string{"RK", "A"}
 	mux.HandleFunc("POST /api/folders", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, folderHandler.CreateFolder))
 	mux.HandleFunc("GET /api/folders", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, folderHandler.GetFolderContents))
 	mux.HandleFunc("/api/folders/", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, folderHandler.HandleFolderByID))
 
-	// rute za otpremanje datoteka i novih verzija uz kontrolu pristupa po ulozi (zahtev 1.5 i 2.17 / US 09.01)
+	// rute za otpremanje datoteka i novih verzija uz kontrolu pristupa po ulozi
 	mux.HandleFunc("POST /api/files", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, fileHandler.UploadFile))
 	mux.HandleFunc("GET /api/files", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, fileHandler.ListFiles))
 	mux.HandleFunc("/api/files/", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, fileHandler.HandleFileByID))

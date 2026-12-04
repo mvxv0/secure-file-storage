@@ -52,6 +52,15 @@ export class DriveComponent implements OnInit {
   renameTargetId = signal<string>('');
   renameNewName = '';
 
+  // Pregled datoteke i metapodataka (zahtev 1.9)
+  isPreviewModalOpen = signal<boolean>(false);
+  previewFileMeta = signal<FileMetadata | null>(null);
+  previewKind = signal<'text' | 'image' | 'unsupported'>('unsupported');
+  previewText = signal<string>('');
+  previewImageUrl = signal<string | null>(null);
+  isPreviewLoading = signal<boolean>(false);
+  previewError = signal<string | null>(null);
+
   // Notifikacije 
   notifications = signal<NotificationItem[]>([]);
   isNotificationsOpen = signal<boolean>(false);
@@ -475,6 +484,89 @@ export class DriveComponent implements OnInit {
         setTimeout(() => this.errorMessage.set(null), 5000);
       }
     });
+  }
+
+  // --- PREGLED DATOTEKE I METAPODATAKA (zahtev 1.9) ---
+  private readonly previewTextExts = ['.txt', '.md', '.csv', '.json', '.xml'];
+  private readonly previewImageExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
+
+  getClientPreviewKind(file: FileMetadata): 'text' | 'image' | 'unsupported' {
+    const dotIdx = file.name.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? file.name.substring(dotIdx).toLowerCase() : '';
+    if (this.previewImageExts.includes(ext) || file.mimeType?.startsWith('image/')) {
+      return 'image';
+    }
+    if (this.previewTextExts.includes(ext) || file.mimeType?.startsWith('text/') || file.mimeType === 'application/json' || file.mimeType === 'application/xml') {
+      return 'text';
+    }
+    return 'unsupported';
+  }
+
+  openPreviewModal(file: FileMetadata): void {
+    this.revokePreviewUrl();
+    this.previewFileMeta.set(file);
+    this.previewText.set('');
+    this.previewError.set(null);
+    const kind = this.getClientPreviewKind(file);
+    this.previewKind.set(kind);
+    this.isPreviewModalOpen.set(true);
+
+    // 1. Dobavi sveze metapodatke datoteke (GET /api/files/{id})
+    this.fileService.getFileMetadata(file.id).subscribe({
+      next: (res) => {
+        if (res.success && res.data) {
+          this.previewFileMeta.set(res.data);
+        }
+      }
+    });
+
+    // 2. Ako je tekst ili slika, dobavi sadrzaj za pregled (GET /api/files/{id}/preview)
+    if (kind === 'unsupported') {
+      this.isPreviewLoading.set(false);
+      return;
+    }
+
+    this.isPreviewLoading.set(true);
+    this.fileService.previewFile(file.id).subscribe({
+      next: (blob) => {
+        if (kind === 'image') {
+          this.previewImageUrl.set(window.URL.createObjectURL(blob));
+          this.isPreviewLoading.set(false);
+        } else {
+          blob.text().then(text => {
+            this.previewText.set(text);
+            this.isPreviewLoading.set(false);
+          }).catch(() => {
+            this.previewError.set('Neuspesno citanje tekstualnog sadrzaja datoteke.');
+            this.isPreviewLoading.set(false);
+          });
+        }
+      },
+      error: (err) => {
+        this.isPreviewLoading.set(false);
+        if (err.status === 415) {
+          this.previewKind.set('unsupported');
+        } else {
+          this.previewError.set(err.error?.error || 'Greska pri ucitavanju pregleda datoteke.');
+        }
+      }
+    });
+  }
+
+  closePreviewModal(): void {
+    this.revokePreviewUrl();
+    this.isPreviewModalOpen.set(false);
+    this.previewFileMeta.set(null);
+    this.previewText.set('');
+    this.previewError.set(null);
+  }
+
+  private revokePreviewUrl(): void {
+    const currentUrl = this.previewImageUrl();
+    if (currentUrl) {
+      window.URL.revokeObjectURL(currentUrl);
+      this.previewImageUrl.set(null);
+    }
   }
 
   // --- PREUZIMANJE FAJLA ---

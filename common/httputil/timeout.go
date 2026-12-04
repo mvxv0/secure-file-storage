@@ -15,7 +15,7 @@ import (
 
 const DefaultResponseTimeoutMs = 10000 // 10 sekundi podrazumevani timeout za odgovor korisniku
 
-// LoadResponseTimeout ucitava maksimalno vreme cekanja na odgovor iz konfiguracije (zahtev 2.6.6 / US 07.05).
+// LoadResponseTimeout ucitava maksimalno vreme cekanja na odgovor iz konfiguracije
 // Prvo proverava promenljivu specificnu za servis (npr. API_GATEWAY_RESPONSE_TIMEOUT_MS),
 // zatim globalnu RESPONSE_TIMEOUT_MS, i na kraju podrazumevanu vrednost u milisekundama.
 func LoadResponseTimeout(serviceEnvKey string, defaultMs int) time.Duration {
@@ -77,7 +77,7 @@ func (tw *timeoutResponseWriter) Write(b []byte) (int, error) {
 	return tw.body.Write(b)
 }
 
-// ResponseTimeoutMiddleware postavlja eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05).
+// ResponseTimeoutMiddleware postavlja eksplicitan timeout za vracanje odgovora korisniku
 // Prosledjuje context.WithTimeout narednom handleru kako zavisni servisi i baze ne bi cekali neograniceno dugo,
 // a pri isteku roka vraca kontrolisan 504 Gateway Timeout JSON odgovor o gresci.
 func ResponseTimeoutMiddleware(timeout time.Duration, next http.Handler) http.Handler {
