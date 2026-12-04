@@ -115,12 +115,15 @@ func main() {
 	mux.HandleFunc("GET /internal/users/{id}/quota", internalHandler.GetUserQuota)
 	mux.HandleFunc("PUT /internal/users/{id}/quota-used", internalHandler.UpdateUserQuotaUsed)
 
+	// eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05)
+	responseTimeout := httputil.LoadResponseTimeout("USERS_SERVICE_RESPONSE_TIMEOUT_MS", 8000)
+
 	// pokretanje http servera za users-service na portu 8081
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      mux,
+		Handler:      httputil.ResponseTimeoutMiddleware(responseTimeout, mux),
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: responseTimeout + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 

@@ -123,16 +123,23 @@ func main() {
 	mux.Handle("/api/analytics/", analyticsProxy)
 	mux.Handle("/api/analytics", analyticsProxy)
 
+	// eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05)
+	responseTimeout := commonhttp.LoadResponseTimeout("API_GATEWAY_RESPONSE_TIMEOUT_MS", 10000)
+
 	handlerChain := commonhttp.CORSMiddleware(
 		frontendURL,
-		SecurityAndMethodMiddleware(rateLimiter.Middleware(mux)),
+		SecurityAndMethodMiddleware(
+			rateLimiter.Middleware(
+				commonhttp.ResponseTimeoutMiddleware(responseTimeout, mux),
+			),
+		),
 	)
 
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      handlerChain,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: responseTimeout + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 

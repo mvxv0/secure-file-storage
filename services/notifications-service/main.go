@@ -86,11 +86,14 @@ func main() {
 	mux.HandleFunc("POST /api/notifications/seed", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, notificationHandler.SeedNotifications))
 	mux.HandleFunc("POST /api/notifications/read", auth.RequireRoles(cfg.JWTSecret, rkOrAdmin, notificationHandler.MarkAllAsRead))
 
+	// eksplicitan timeout za vracanje odgovora korisniku (zahtev 2.6.6 / US 07.05)
+	responseTimeout := httputil.LoadResponseTimeout("NOTIFICATIONS_SERVICE_RESPONSE_TIMEOUT_MS", 8000)
+
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      mux,
+		Handler:      httputil.ResponseTimeoutMiddleware(responseTimeout, mux),
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: responseTimeout + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
