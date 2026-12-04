@@ -8,6 +8,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
 )
 
 var (
@@ -40,32 +42,49 @@ type cachedQuotaEntry struct {
 //     belezi poslednje zauzece u lokalni red cekanja (pendingSyncs) i automatski ga sinhronizuje pri sledecem uspesnom kontaktu.
 type FallbackQuotaClient struct {
 	primary      QuotaClient
+	cb           *circuitbreaker.CircuitBreaker
 	mu           sync.RWMutex
 	lastKnown    map[string]cachedQuotaEntry
 	pendingSyncs map[string]int64
 }
 
-func NewFallbackQuotaClient(primary QuotaClient) *FallbackQuotaClient {
+func NewFallbackQuotaClient(primary QuotaClient, cb *circuitbreaker.CircuitBreaker) *FallbackQuotaClient {
 	return &FallbackQuotaClient{
 		primary:      primary,
+		cb:           cb,
 		lastKnown:    make(map[string]cachedQuotaEntry),
 		pendingSyncs: make(map[string]int64),
 	}
 }
 
-// GetUserQuota poziva primarni users-service i primenjuje fallback obradu u slucaju nedostupnosti.
+// GetUserQuota poziva primarni users-service uz Circuit Breaker zastitu i fallback obradu.
 func (f *FallbackQuotaClient) GetUserQuota(ctx context.Context, userID string) (*QuotaInfo, error) {
 	if f.primary == nil {
 		return nil, ErrUsersServiceUnavailable
 	}
 
+	if f.cb != nil && !f.cb.Allow() {
+		log.Printf("[FILES-SERVICE] [CIRCUIT-BREAKER] Osigurac za users-service je otvoren — provera kvote za korisnika %s odmah odbijena (fail-fast)", userID)
+		return nil, fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, circuitbreaker.ErrCircuitOpen)
+	}
+
 	info, err := f.primary.GetUserQuota(ctx, userID)
 	if err != nil {
 		if IsDependencyUnavailable(err) {
+			if f.cb != nil {
+				f.cb.RecordFailure()
+			}
 			log.Printf("[FILES-SERVICE] [FALLBACK] users-service nije dostupan pri proveri kvote za korisnika %s: %v", userID, err)
 			return nil, fmt.Errorf("%w: provera kvote trenutno nije moguca", ErrUsersServiceUnavailable)
 		}
+		if f.cb != nil {
+			f.cb.RecordSuccess()
+		}
 		return nil, err
+	}
+
+	if f.cb != nil {
+		f.cb.RecordSuccess()
 	}
 
 	f.mu.Lock()
@@ -89,22 +108,38 @@ func (f *FallbackQuotaClient) GetUserQuota(ctx context.Context, userID string) (
 	return info, nil
 }
 
-// UpdateQuotaUsed sinhronizuje zauzece sa users-service-om; ako servis ne odgovara, aktivira fallback
-// koji pamti najnovije zauzece u pendingSyncs za naknadnu sinhronizaciju.
+// UpdateQuotaUsed sinhronizuje zauzece sa users-service-om uz Circuit Breaker zastitu;
+// ako servis ne odgovara ili je osigurac otvoren, pamti zauzece u pendingSyncs za naknadnu sinhronizaciju.
 func (f *FallbackQuotaClient) UpdateQuotaUsed(ctx context.Context, userID string, quotaUsed int64) error {
 	if f.primary == nil {
 		f.recordPendingSync(userID, quotaUsed)
 		return ErrQuotaSyncDeferred
 	}
 
+	if f.cb != nil && !f.cb.Allow() {
+		f.recordPendingSync(userID, quotaUsed)
+		log.Printf("[FILES-SERVICE] [CIRCUIT-BREAKER] Osigurac za users-service je otvoren — azuriranje zauzeca (%d B) za korisnika %s odlozeno (fail-fast)", quotaUsed, userID)
+		return ErrQuotaSyncDeferred
+	}
+
 	err := f.primary.UpdateQuotaUsed(ctx, userID, quotaUsed)
 	if err != nil {
 		if IsDependencyUnavailable(err) {
+			if f.cb != nil {
+				f.cb.RecordFailure()
+			}
 			f.recordPendingSync(userID, quotaUsed)
 			log.Printf("[FILES-SERVICE] [FALLBACK] users-service nije dostupan pri azuriranju zauzeca (%d B) za korisnika %s — sacuvano za naknadnu sinhronizaciju", quotaUsed, userID)
 			return ErrQuotaSyncDeferred
 		}
+		if f.cb != nil {
+			f.cb.RecordSuccess()
+		}
 		return err
+	}
+
+	if f.cb != nil {
+		f.cb.RecordSuccess()
 	}
 
 	f.mu.Lock()

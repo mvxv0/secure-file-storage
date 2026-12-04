@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
+	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
 	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/client"
@@ -72,7 +73,8 @@ func main() {
 	folderRepo := repository.NewFolderRepository(mongoDB.DB)
 	fileRepo := repository.NewFileRepository(mongoDB.DB)
 
-	usersClient := client.NewFallbackQuotaClient(client.NewHTTPUsersClient(cfg.UsersServiceURL, cfg.HTTPClient))
+	usersCB := circuitbreaker.New("users-service", circuitbreaker.LoadConfigFromEnv())
+	usersClient := client.NewFallbackQuotaClient(client.NewHTTPUsersClient(cfg.UsersServiceURL, cfg.HTTPClient), usersCB)
 
 	folderService := service.NewFolderService(folderRepo)
 	fileService := service.NewFileService(fileRepo, folderRepo, fileStore, usersClient, cfg.DefaultStorageQuota)
@@ -99,12 +101,13 @@ func main() {
 			}
 		}
 
-		httputil.WriteSuccess(w, http.StatusOK, "files-service je aktivan", map[string]string{
-			"service":        "files-service",
-			"mongodb":        mongoStatus,
-			"storageBackend": storageType,
-			"objectStore":    objectStoreStatus,
-			"time":           time.Now().Format(time.RFC3339),
+		httputil.WriteSuccess(w, http.StatusOK, "files-service je aktivan", map[string]interface{}{
+			"service":             "files-service",
+			"mongodb":             mongoStatus,
+			"storageBackend":      storageType,
+			"objectStore":         objectStoreStatus,
+			"usersServiceCircuit": usersCB.Stats(),
+			"time":                time.Now().Format(time.RFC3339),
 		})
 	})
 
