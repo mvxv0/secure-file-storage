@@ -25,6 +25,7 @@ var (
 	ErrFileNotOwned            = errors.New("nemate pravo pristupa ili izmene ove datoteke")
 	ErrQuotaExceeded           = errors.New("prekoracena kvota skladista: nemate dovoljno slobodnog prostora")
 	ErrUsersServiceUnavailable = errors.New("users-service trenutno nije dostupan za proveru kvote")
+	ErrUsersServiceTimeout     = errors.New("isteklo je vreme cekanja na users-service pri proveri kvote")
 	ErrPreviewNotSupported     = errors.New("pregled u pretrazivacu je podrzan samo za tekstualne datoteke i slike")
 	ErrFileCorrupted           = errors.New("integritet datoteke je narusen (SHA-256 checksum se ne poklapa)")
 )
@@ -267,6 +268,9 @@ func (s *FileService) checkQuota(ctx context.Context, ownerID string, additional
 	if s.quotaClient != nil {
 		quotaInfo, err := s.quotaClient.GetUserQuota(ctx, ownerID)
 		if err != nil {
+			if errors.Is(err, client.ErrUsersServiceTimeout) {
+				return fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+			}
 			return fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
 		}
 		if quotaInfo.QuotaLimit > 0 {
@@ -348,16 +352,16 @@ func GetPreviewCategory(fileName, mimeType string) string {
 	return ""
 }
 
-// GetFileContent proverava pravo pristupa, cita binarni sadrzaj datoteke iz skladista i proverava SHA-256 integritet (zahtev 1.9)
+// GetFileContent proverava pravo pristupa, cita binarni sadrzaj datoteke iz object store-a i proverava SHA-256 integritet (zahtev 1.9 i 2.7)
 func (s *FileService) GetFileContent(ctx context.Context, ownerID, fileID string) (*model.FileMetadata, []byte, error) {
 	file, err := s.GetFileMetadata(ctx, ownerID, fileID)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	content, err := s.store.GetObject(ctx, file.ContentRef)
+	content, err := s.GetFileContentByRef(ctx, file.ContentRef)
 	if err != nil {
-		return nil, nil, fmt.Errorf("greska pri citanju sadrzaja datoteke iz skladista: %w", err)
+		return nil, nil, err
 	}
 
 	if file.Checksum != "" && CalculateChecksum(content) != file.Checksum {
@@ -365,6 +369,15 @@ func (s *FileService) GetFileContent(ctx context.Context, ownerID, fileID string
 	}
 
 	return file, content, nil
+}
+
+// GetFileContentByRef pronalazi sadrzaj datoteke u object store-u direktno na osnovu reference (contentRef)
+func (s *FileService) GetFileContentByRef(ctx context.Context, contentRef string) ([]byte, error) {
+	content, err := s.store.GetObject(ctx, contentRef)
+	if err != nil {
+		return nil, fmt.Errorf("greska pri citanju sadrzaja datoteke iz object store-a: %w", err)
+	}
+	return content, nil
 }
 
 // GetFilePreview proverava pravo pristupa i da li je tip podrzan za pregled (tekst/slika), pa vraca sadrzaj (zahtev 1.9)
