@@ -40,7 +40,7 @@ type HTTPUsersClient struct {
 func NewHTTPUsersClient(baseURL string, httpCfg httpclient.Config) *HTTPUsersClient {
 	return &HTTPUsersClient{
 		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		httpClient: httpclient.NewClient(httpCfg),
+		httpClient: httpclient.NewClientWithRetry(httpCfg, "users-service"),
 	}
 }
 
@@ -62,9 +62,9 @@ func (c *HTTPUsersClient) GetUserQuota(ctx context.Context, userID string) (*Quo
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		if httpclient.IsTimeoutError(err) {
-			return nil, fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+			return nil, fmt.Errorf("%w: %w", ErrUsersServiceTimeout, err)
 		}
-		return nil, fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUsersServiceUnavailable, err)
 	}
 	defer resp.Body.Close()
 
@@ -106,9 +106,9 @@ func (c *HTTPUsersClient) UpdateQuotaUsed(ctx context.Context, userID string, qu
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		if httpclient.IsTimeoutError(err) {
-			return fmt.Errorf("%w: %v", ErrUsersServiceTimeout, err)
+			return fmt.Errorf("%w: %w", ErrUsersServiceTimeout, err)
 		}
-		return fmt.Errorf("%w: %v", ErrUsersServiceUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUsersServiceUnavailable, err)
 	}
 	defer resp.Body.Close()
 

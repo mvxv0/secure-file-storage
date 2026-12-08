@@ -27,7 +27,7 @@ const (
 // ErrRequestTimeout oznacava kontrolisanu gresku kada istekne vreme cekanja na odgovor drugog servisa
 var ErrRequestTimeout = errors.New("isteklo je vreme cekanja na odgovor servisa")
 
-// Config definise centralnu konfiguraciju za HTTP klijente i transport izmedju mikroservisa.
+// Config definise centralnu konfiguraciju za HTTP klijente, timeout i retry izmedju mikroservisa.
 type Config struct {
 	Timeout               time.Duration
 	DialTimeout           time.Duration
@@ -38,9 +38,10 @@ type Config struct {
 	MaxIdleConnsPerHost   int
 	MaxConnsPerHost       int
 	CACertFile            string
+	Retry                 RetryConfig
 }
 
-// DefaultConfig vraca podrazumevane bezbedne vrednosti timeout-a i connection pool-a.
+// DefaultConfig vraca podrazumevane bezbedne vrednosti timeout-a, connection pool-a i retry mehanizma.
 func DefaultConfig() Config {
 	return Config{
 		Timeout:               time.Duration(DefaultTimeoutSeconds) * time.Second,
@@ -51,6 +52,7 @@ func DefaultConfig() Config {
 		MaxIdleConns:          DefaultMaxIdleConns,
 		MaxIdleConnsPerHost:   DefaultMaxIdleConnsPerHost,
 		MaxConnsPerHost:       DefaultMaxConnsPerHost,
+		Retry:                 DefaultRetryConfig(),
 	}
 }
 
@@ -66,6 +68,7 @@ func LoadConfigFromEnv() Config {
 		MaxIdleConnsPerHost:   env.GetInt("HTTP_CLIENT_MAX_IDLE_CONNS_PER_HOST", DefaultMaxIdleConnsPerHost),
 		MaxConnsPerHost:       env.GetInt("HTTP_CLIENT_MAX_CONNS_PER_HOST", DefaultMaxConnsPerHost),
 		CACertFile:            env.GetString("TLS_CA_CERT_FILE", ""),
+		Retry:                 LoadRetryConfigFromEnv(),
 	}
 	return cfg.Normalize()
 }
@@ -97,6 +100,7 @@ func (c Config) Normalize() Config {
 	if c.MaxConnsPerHost < 0 {
 		c.MaxConnsPerHost = defaults.MaxConnsPerHost
 	}
+	c.Retry = c.Retry.Normalize()
 	return c
 }
 
@@ -139,6 +143,16 @@ func NewClient(cfg Config) *http.Client {
 	return &http.Client{
 		Timeout:   c.Timeout,
 		Transport: NewTransport(c),
+	}
+}
+
+// NewClientWithRetry kreira centralno konfigurisan http.Client sa ugradjenim retry mehanizmom za idempotentne zahteve.
+func NewClientWithRetry(cfg Config, serviceName string) *http.Client {
+	c := cfg.Normalize()
+	retryTransport := NewRetryTransport(NewTransport(c), c.Retry, c.Timeout, serviceName)
+	return &http.Client{
+		Timeout:   TotalTimeout(c.Timeout, c.Retry),
+		Transport: retryTransport,
 	}
 }
 

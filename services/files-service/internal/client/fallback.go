@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
+	"github.com/mvxv0/secure-file-storage/common/httpclient"
 )
 
 var (
@@ -18,12 +19,15 @@ var (
 	ErrQuotaSyncDeferred = errors.New("sinhronizacija zauzeca kvote sa users-service je odlozena (fallback)")
 )
 
-// IsDependencyUnavailable prepoznaje da zavisni servis nije dostupan (mrezna greska, timeout ili 5xx nedostupnost).
+// IsDependencyUnavailable prepoznaje da zavisni servis nije dostupan (mrezna greska, timeout, iscrpljeni retry pokusaji ili 5xx).
 func IsDependencyUnavailable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, ErrUsersServiceUnavailable) || errors.Is(err, ErrUsersServiceTimeout) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, ErrUsersServiceUnavailable) ||
+		errors.Is(err, ErrUsersServiceTimeout) ||
+		errors.Is(err, httpclient.ErrRetryExhausted) ||
+		errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var netErr net.Error

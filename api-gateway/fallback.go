@@ -1,14 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 
 	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
+	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	commonhttp "github.com/mvxv0/secure-file-storage/common/httputil"
 )
 
@@ -42,18 +41,11 @@ var serviceFallbackConfig = map[string]serviceFallbackMeta{
 
 // isTimeoutError proverava da li je greska posledica isteka vremena cekanja (timeout)
 func isTimeoutError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
+	return httpclient.IsTimeoutError(err)
 }
 
-// HandleServiceFallback obradjuje nedostupnost ili timeout zavisnog mikroservisa na API Gateway-u (zahtev 2.6.3 / US 07.08).
-// Vraća kontrolisan JSON odgovor sa jasnom porukom i zaglavljima X-Fallback-Applied: true, bez laznog prijavljivanja uspeha.
+// HandleServiceFallback obradjuje nedostupnost, iscrpljene retry pokusaje ili timeout zavisnog mikroservisa na API Gateway-u.
+// Vraca kontrolisan JSON odgovor sa jasnom porukom i zaglavljem X-Fallback-Applied: true, bez laznog prijavljivanja uspeha.
 func HandleServiceFallback(w http.ResponseWriter, r *http.Request, serviceName string, err error) {
 	meta, ok := serviceFallbackConfig[serviceName]
 	if !ok {
@@ -66,6 +58,7 @@ func HandleServiceFallback(w http.ResponseWriter, r *http.Request, serviceName s
 	status := http.StatusServiceUnavailable
 	reason := "service_unavailable"
 	msg := fmt.Sprintf("%s trenutno nije dostupan. %s", meta.displayName, meta.availableHint)
+	retryExhausted := errors.Is(err, httpclient.ErrRetryExhausted)
 
 	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
 		status = http.StatusServiceUnavailable
@@ -75,15 +68,26 @@ func HandleServiceFallback(w http.ResponseWriter, r *http.Request, serviceName s
 	} else if isTimeoutError(err) {
 		status = http.StatusGatewayTimeout
 		reason = "timeout"
-		msg = fmt.Sprintf("%s nije odgovorio u predvidjenom vremenu. %s", meta.displayName, meta.availableHint)
+		if retryExhausted {
+			msg = fmt.Sprintf("%s nije odgovorio u predvidjenom vremenu ni nakon ponovljenih pokusaja. %s", meta.displayName, meta.availableHint)
+			w.Header().Set("X-Retry-Exhausted", "true")
+		} else {
+			msg = fmt.Sprintf("%s nije odgovorio u predvidjenom vremenu. %s", meta.displayName, meta.availableHint)
+		}
+	} else if retryExhausted {
+		status = http.StatusServiceUnavailable
+		reason = "retry_exhausted"
+		msg = fmt.Sprintf("%s trenutno nije dostupan ni nakon vise pokusaja ponovnog slanja zahteva. %s", meta.displayName, meta.availableHint)
+		w.Header().Set("X-Retry-Exhausted", "true")
 	}
 
 	log.Printf("[API-GATEWAY] [FALLBACK] Aktiviran fallback (%s) za %s na ruti %s %s: %v",
 		reason, serviceName, r.Method, r.URL.Path, err)
 
 	commonhttp.WriteFallback(w, status, serviceName, msg, map[string]interface{}{
-		"reason":        reason,
-		"availableHint": meta.availableHint,
-		"path":          r.URL.Path,
+		"reason":         reason,
+		"retryExhausted": retryExhausted,
+		"availableHint":  meta.availableHint,
+		"path":           r.URL.Path,
 	})
 }
