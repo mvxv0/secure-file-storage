@@ -46,8 +46,8 @@ func (t *circuitBreakerTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 // kreira reverse proxy koji prosledjuje zahteve sa api-gateway-a na odgovarajuci mikroservis
-// uz centralno konfigurisan HTTP transport, Circuit Breaker zastitu i kontrolisanu obradu gresaka
-func newServiceProxy(targetURL string, serviceName string, transport http.RoundTripper, timeout time.Duration, cb *circuitbreaker.CircuitBreaker) http.Handler {
+// uz centralno konfigurisan HTTP transport, Retry mehanizam za idempotentne zahteve, Circuit Breaker zastitu i fallback
+func newServiceProxy(targetURL string, serviceName string, transport http.RoundTripper, httpCfg httpclient.Config, cb *circuitbreaker.CircuitBreaker) http.Handler {
 	parsedURL, err := url.Parse(targetURL)
 	if err != nil {
 		log.Fatalf("Nevalidan URL za %s (%s): %v", serviceName, targetURL, err)
@@ -58,8 +58,9 @@ func newServiceProxy(targetURL string, serviceName string, transport http.RoundT
 	if baseTransport == nil {
 		baseTransport = http.DefaultTransport
 	}
+	retryTransport := httpclient.NewRetryTransport(baseTransport, httpCfg.Retry, httpCfg.Timeout, serviceName)
 	proxy.Transport = &circuitBreakerTransport{
-		base: baseTransport,
+		base: retryTransport,
 		cb:   cb,
 	}
 	// fallback logika kada zavisni mikroservis nije dostupan, ne odgovori u roku ili je Circuit Breaker otvoren
@@ -67,12 +68,13 @@ func newServiceProxy(targetURL string, serviceName string, transport http.RoundT
 		HandleServiceFallback(w, r, serviceName, err)
 	}
 
-	if timeout <= 0 {
+	overallTimeout := httpclient.TotalTimeout(httpCfg.Timeout, httpCfg.Retry)
+	if overallTimeout <= 0 {
 		return proxy
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		ctx, cancel := context.WithTimeout(r.Context(), overallTimeout)
 		defer cancel()
 		proxy.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -140,11 +142,11 @@ func main() {
 	})
 
 	// inicijalizacija proxy-ja za svaki mikroservis
-	usersProxy := newServiceProxy(usersURL, "users-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["users-service"])
-	filesProxy := newServiceProxy(filesURL, "files-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["files-service"])
-	sharingProxy := newServiceProxy(sharingURL, "sharing-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["sharing-service"])
-	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["notifications-service"])
-	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service", proxyTransport, httpClientCfg.Timeout, serviceBreakers["analytics-service"])
+	usersProxy := newServiceProxy(usersURL, "users-service", proxyTransport, httpClientCfg, serviceBreakers["users-service"])
+	filesProxy := newServiceProxy(filesURL, "files-service", proxyTransport, httpClientCfg, serviceBreakers["files-service"])
+	sharingProxy := newServiceProxy(sharingURL, "sharing-service", proxyTransport, httpClientCfg, serviceBreakers["sharing-service"])
+	notificationsProxy := newServiceProxy(notificationsURL, "notifications-service", proxyTransport, httpClientCfg, serviceBreakers["notifications-service"])
+	analyticsProxy := newServiceProxy(analyticsURL, "analytics-service", proxyTransport, httpClientCfg, serviceBreakers["analytics-service"])
 
 	// mapiranje ruta: sve sto stigne na /api/auth/* i /api/users/* ide na users-service (:8081)
 	mux.Handle("/api/auth/", usersProxy)
