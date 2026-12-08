@@ -7,6 +7,7 @@ import (
 
 	"github.com/mvxv0/secure-file-storage/common/env"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
+	"github.com/mvxv0/secure-file-storage/common/tlsutil"
 )
 
 // privremeni skeleton servisa: dize http server sa health rutom da bi kontejner
@@ -31,8 +32,7 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	log.Printf("[ANALYTICS-SERVICE] Pokrenut na http://localhost:%s", port)
-	if err := server.ListenAndServe(); err != nil {
+	if err := tlsutil.ListenAndServe(server, "analytics-service", port); err != nil {
 		log.Fatalf("[ANALYTICS-SERVICE] Greska pri pokretanju servera: %v", err)
 	}
 }

@@ -108,8 +108,13 @@ services:
       MONGO_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo:27017/?authSource=admin
       SMTP_HOST: mailhog
       SMTP_PORT: "1025"
+      INTERNAL_TLS_ENABLED: "true"
+      INTERNAL_TLS_CERT_FILE: certs/users-service.crt
+      INTERNAL_TLS_KEY_FILE: certs/users-service.key
     ports:
       - "8081:8081"
+    volumes:
+      - ./certs:/app/certs:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -130,11 +135,16 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_BUCKET: ${MINIO_BUCKET:-files-bucket}
       MINIO_USE_SSL: "false"
-      USERS_SERVICE_URL: http://users-service:8081
+      USERS_SERVICE_URL: https://users-service:8081
+      INTERNAL_TLS_ENABLED: "true"
+      INTERNAL_TLS_CERT_FILE: certs/files-service.crt
+      INTERNAL_TLS_KEY_FILE: certs/files-service.key
+      TLS_CA_CERT_FILE: certs/ca.crt
     ports:
       - "8082:8082"
     volumes:
       - files_data:/data/uploads
+      - ./certs:/app/certs:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -151,8 +161,13 @@ services:
     container_name: gdrive-sharing-service
     environment:
       SHARING_SERVICE_PORT: "8083"
+      INTERNAL_TLS_ENABLED: "true"
+      INTERNAL_TLS_CERT_FILE: certs/sharing-service.crt
+      INTERNAL_TLS_KEY_FILE: certs/sharing-service.key
     ports:
       - "8083:8083"
+    volumes:
+      - ./certs:/app/certs:ro
 
   notifications-service:
     <<: *go-service
@@ -164,8 +179,13 @@ services:
       NOTIFICATIONS_SERVICE_PORT: "8084"
       CASSANDRA_HOSTS: cassandra:9042
       CASSANDRA_KEYSPACE: ${CASSANDRA_KEYSPACE:-notifications_ks}
+      INTERNAL_TLS_ENABLED: "true"
+      INTERNAL_TLS_CERT_FILE: certs/notifications-service.crt
+      INTERNAL_TLS_KEY_FILE: certs/notifications-service.key
     ports:
       - "8084:8084"
+    volumes:
+      - ./certs:/app/certs:ro
     depends_on:
       cassandra:
         condition: service_started
@@ -178,8 +198,13 @@ services:
     container_name: gdrive-analytics-service
     environment:
       ANALYTICS_SERVICE_PORT: "8085"
+      INTERNAL_TLS_ENABLED: "true"
+      INTERNAL_TLS_CERT_FILE: certs/analytics-service.crt
+      INTERNAL_TLS_KEY_FILE: certs/analytics-service.key
     ports:
       - "8085:8085"
+    volumes:
+      - ./certs:/app/certs:ro
 
   # ---------------- api gateway (jedina ulazna tacka za klijenta) ----------------
 
@@ -191,11 +216,12 @@ services:
     container_name: gdrive-api-gateway
     environment:
       API_GATEWAY_PORT: "8080"
-      USERS_SERVICE_URL: http://users-service:8081
-      FILES_SERVICE_URL: http://files-service:8082
-      SHARING_SERVICE_URL: http://sharing-service:8083
-      NOTIFICATIONS_SERVICE_URL: http://notifications-service:8084
-      ANALYTICS_SERVICE_URL: http://analytics-service:8085
+      USERS_SERVICE_URL: https://users-service:8081
+      FILES_SERVICE_URL: https://files-service:8082
+      SHARING_SERVICE_URL: https://sharing-service:8083
+      NOTIFICATIONS_SERVICE_URL: https://notifications-service:8084
+      ANALYTICS_SERVICE_URL: https://analytics-service:8085
+      TLS_CA_CERT_FILE: certs/ca.crt
     ports:
       - "8080:8080"
     volumes:

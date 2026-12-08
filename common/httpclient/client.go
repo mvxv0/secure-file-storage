@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/env"
+	"github.com/mvxv0/secure-file-storage/common/tlsutil"
 )
 
 const (
@@ -35,6 +37,7 @@ type Config struct {
 	MaxIdleConns          int
 	MaxIdleConnsPerHost   int
 	MaxConnsPerHost       int
+	CACertFile            string
 }
 
 // DefaultConfig vraca podrazumevane bezbedne vrednosti timeout-a i connection pool-a.
@@ -62,6 +65,7 @@ func LoadConfigFromEnv() Config {
 		MaxIdleConns:          env.GetInt("HTTP_CLIENT_MAX_IDLE_CONNS", DefaultMaxIdleConns),
 		MaxIdleConnsPerHost:   env.GetInt("HTTP_CLIENT_MAX_IDLE_CONNS_PER_HOST", DefaultMaxIdleConnsPerHost),
 		MaxConnsPerHost:       env.GetInt("HTTP_CLIENT_MAX_CONNS_PER_HOST", DefaultMaxConnsPerHost),
+		CACertFile:            env.GetString("TLS_CA_CERT_FILE", ""),
 	}
 	return cfg.Normalize()
 }
@@ -104,7 +108,7 @@ func NewTransport(cfg Config) *http.Transport {
 		KeepAlive: 30 * time.Second,
 	}
 
-	return &http.Transport{
+	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,
@@ -116,6 +120,17 @@ func NewTransport(cfg Config) *http.Transport {
 		ResponseHeaderTimeout: c.ResponseHeaderTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+
+	if c.CACertFile != "" {
+		tlsCfg, err := tlsutil.LoadClientTLSConfig(c.CACertFile)
+		if err != nil {
+			log.Printf("[HTTP-CLIENT] Upozorenje: neuspesno ucitavanje internog CA sertifikata '%s': %v", c.CACertFile, err)
+		} else if tlsCfg != nil {
+			transport.TLSClientConfig = tlsCfg
+		}
+	}
+
+	return transport
 }
 
 // NewClient kreira centralno konfigurisan http.Client sa zadatim timeout-om i transportom.

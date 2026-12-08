@@ -8,6 +8,7 @@ import (
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
+	"github.com/mvxv0/secure-file-storage/common/tlsutil"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/config"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/database"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/handler"
@@ -127,8 +128,7 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	log.Printf("[USERS-SERVICE] Pokrenut na http://localhost:%s", cfg.Port)
-	if err := server.ListenAndServe(); err != nil {
+	if err := tlsutil.ListenAndServe(server, "users-service", cfg.Port); err != nil {
 		log.Fatalf("[USERS-SERVICE] Greska pri pokretanju servera: %v", err)
 	}
 }
