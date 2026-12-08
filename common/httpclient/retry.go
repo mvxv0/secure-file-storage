@@ -13,6 +13,7 @@ import (
 
 	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
 	"github.com/mvxv0/secure-file-storage/common/env"
+	"github.com/mvxv0/secure-file-storage/common/httputil"
 )
 
 const (
@@ -261,12 +262,23 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (t *RetryTransport) executeSingleAttempt(req *http.Request) (*http.Response, error) {
+	if err := req.Context().Err(); err != nil {
+		log.Printf("[UPSTREAM-ABORT] [%s] Odustajem od poziva %s: rok je vec istekao (%v)", t.ServiceName, req.URL.Path, err)
+		return nil, err
+	}
+
 	if t.PerAttemptTimeout <= 0 {
-		return t.Base.RoundTrip(req)
+		outReq := req.Clone(req.Context())
+		httputil.PropagateDeadline(outReq.Context(), outReq)
+		return t.Base.RoundTrip(outReq)
 	}
 
 	attemptCtx, cancel := context.WithTimeout(req.Context(), t.PerAttemptTimeout)
-	resp, err := t.Base.RoundTrip(req.WithContext(attemptCtx))
+	outReq := req.Clone(attemptCtx)
+	// Prosledjivanje preostalog roka obrade zavisnom servisu kroz X-Request-Deadline zaglavlje (zahtev 2.6.7 / US 07.06)
+	httputil.PropagateDeadline(attemptCtx, outReq)
+
+	resp, err := t.Base.RoundTrip(outReq)
 	if err != nil {
 		cancel()
 		return nil, err
