@@ -34,6 +34,11 @@ type UpdateQuotaUsedRequest struct {
 // GetUserQuota vraca maksimalnu kvotu (quotaLimit) i trenutno zauzece (quotaUsed) za zadatog korisnika.
 // Ruta: GET /internal/users/{id}/quota
 func (h *InternalHandler) GetUserQuota(w http.ResponseWriter, r *http.Request) {
+	if err := httputil.CheckDeadline(r.Context(), "users-service", "get_user_quota"); err != nil {
+		httputil.WriteAbortedResponse(w, "users-service", "get_user_quota")
+		return
+	}
+
 	userID := strings.TrimSpace(r.PathValue("id"))
 	if userID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "ID korisnika je obavezan")
@@ -60,6 +65,11 @@ func (h *InternalHandler) GetUserQuota(w http.ResponseWriter, r *http.Request) {
 // UpdateUserQuotaUsed azurira trenutno zauzece skladista (quotaUsed) za zadatog korisnika.
 // Ruta: PUT /internal/users/{id}/quota-used
 func (h *InternalHandler) UpdateUserQuotaUsed(w http.ResponseWriter, r *http.Request) {
+	if err := httputil.CheckDeadline(r.Context(), "users-service", "update_quota_used"); err != nil {
+		httputil.WriteAbortedResponse(w, "users-service", "update_quota_used")
+		return
+	}
+
 	userID := strings.TrimSpace(r.PathValue("id"))
 	if userID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "ID korisnika je obavezan")

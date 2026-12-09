@@ -316,6 +316,8 @@ func (h *FileHandler) writeFileError(w http.ResponseWriter, err error) {
 		httputil.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, service.ErrQuotaExceeded):
 		httputil.WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, httputil.ErrProcessingAborted):
+		httputil.WriteAbortedResponse(w, "files-service", "file_operation")
 	case errors.Is(err, service.ErrUsersServiceTimeout):
 		httputil.WriteError(w, http.StatusGatewayTimeout, err.Error())
 	case errors.Is(err, service.ErrPreviewNotSupported):

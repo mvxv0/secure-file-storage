@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/client"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/model"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/repository"
@@ -160,8 +161,18 @@ func (s *FileService) UploadFile(ctx context.Context, ownerID string, input Uplo
 	}
 
 	// SLUCAJ B: Nova datoteka (verzija 1)
+	// 0. Provera da li je rok za odgovor vec istekao pre provere kvote (zahtev 2.6.7 / US 07.06)
+	if err := httputil.CheckDeadline(ctx, "files-service", "upload_before_quota_check"); err != nil {
+		return nil, false, err
+	}
+
 	// 1. Provera kvote skladista korisnika
 	if err := s.checkQuota(ctx, ownerID, newSize); err != nil {
+		return nil, false, err
+	}
+
+	// Provera roka pre bezbednog upisa u object store (ako je istekao, ne trosimo I/O resurse)
+	if err := httputil.CheckDeadline(ctx, "files-service", "upload_before_object_store_write"); err != nil {
 		return nil, false, err
 	}
 
@@ -169,6 +180,12 @@ func (s *FileService) UploadFile(ctx context.Context, ownerID string, input Uplo
 	contentRef := generateObjectKey(ownerID, cleanName)
 	if err := s.store.PutObject(ctx, contentRef, input.Content, mimeType); err != nil {
 		return nil, false, fmt.Errorf("greska pri cuvanju sadrzaja datoteke: %w", err)
+	}
+
+	// Provera roka pre upisa metapodataka u MongoDB (ako je istekao, brisemo siroce iz object store-a)
+	if err := httputil.CheckDeadline(ctx, "files-service", "upload_before_metadata_save"); err != nil {
+		_ = s.store.DeleteObject(context.Background(), contentRef)
+		return nil, false, err
 	}
 
 	// 3. Cuvanje metapodataka u MongoDB
@@ -232,9 +249,17 @@ func (s *FileService) replaceWithNewVersion(
 
 	// 1. Provera kvote za razliku u velicini (deltaBytes)
 	if deltaBytes > 0 {
+		if err := httputil.CheckDeadline(ctx, "files-service", "version_before_quota_check"); err != nil {
+			return nil, err
+		}
 		if err := s.checkQuota(ctx, ownerID, deltaBytes); err != nil {
 			return nil, err
 		}
+	}
+
+	// Provera roka pre zamene binarnog sadrzaja u object store-u (bezbedna tacka prekida)
+	if err := httputil.CheckDeadline(ctx, "files-service", "version_before_object_store_write"); err != nil {
+		return nil, err
 	}
 
 	// 2. Zamena sadrzaja datoteke
@@ -356,6 +381,10 @@ func GetPreviewCategory(fileName, mimeType string) string {
 func (s *FileService) GetFileContent(ctx context.Context, ownerID, fileID string) (*model.FileMetadata, []byte, error) {
 	file, err := s.GetFileMetadata(ctx, ownerID, fileID)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := httputil.CheckDeadline(ctx, "files-service", "download_before_object_store_read"); err != nil {
 		return nil, nil, err
 	}
 
