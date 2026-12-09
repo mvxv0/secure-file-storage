@@ -93,8 +93,39 @@ func ResponseTimeoutMiddleware(timeout time.Duration, next http.Handler) http.Ha
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		// Provera prosledjenog roka obrade iz X-Request-Deadline zaglavlja (zahtev 2.6.7 / US 07.06)
+		now := time.Now().UTC()
+		deadline, alreadyExpired, fromHeader := EffectiveDeadline(r, timeout, now)
+		if alreadyExpired {
+			log.Printf("[UPSTREAM-ABORT] Zahtev %s %s je odbijen pre pocetka obrade: prosledjeni rok (%s) je vec istekao",
+				r.Method, r.URL.Path, deadline.Format(time.RFC3339))
+			w.Header().Set("X-Response-Timeout-Ms", timeoutMsStr)
+			w.Header().Set("X-Response-Timeout-Exceeded", "true")
+			w.Header().Set(HeaderProcessingAborted, "true")
+			WriteError(
+				w,
+				http.StatusGatewayTimeout,
+				"Obrada zahteva je prekinuta pre pocetka jer je prosledjeni rok za odgovor vec istekao.",
+			)
+			return
+		}
+
+		var (
+			ctx    context.Context
+			cancel context.CancelFunc
+		)
+		if fromHeader {
+			ctx, cancel = context.WithDeadline(r.Context(), deadline)
+		} else {
+			ctx, cancel = context.WithTimeout(r.Context(), timeout)
+		}
 		defer cancel()
+
+		effectiveRemaining := time.Until(deadline).Round(time.Millisecond)
+		effectiveMsStr := timeoutMsStr
+		if fromHeader && effectiveRemaining > 0 {
+			effectiveMsStr = strconv.FormatInt(effectiveRemaining.Milliseconds(), 10)
+		}
 
 		tw := newTimeoutResponseWriter()
 		done := make(chan struct{})
@@ -126,7 +157,7 @@ func ResponseTimeoutMiddleware(timeout time.Duration, next http.Handler) http.Ha
 					dst.Add(k, v)
 				}
 			}
-			dst.Set("X-Response-Timeout-Ms", timeoutMsStr)
+			dst.Set("X-Response-Timeout-Ms", effectiveMsStr)
 			w.WriteHeader(tw.statusCode)
 			_, _ = w.Write(tw.body.Bytes())
 
@@ -135,20 +166,23 @@ func ResponseTimeoutMiddleware(timeout time.Duration, next http.Handler) http.Ha
 			tw.timedOut = true
 			tw.mu.Unlock()
 
-			// Ako je sam klijent prekinuo konekciju (context.Canceled), ne upisujemo 504 timeout
+			// Ako je sam klijent ili gateway prekinuo konekciju (context.Canceled), evidentiramo prekid obrade
 			if ctx.Err() == context.Canceled && r.Context().Err() == context.Canceled {
+				log.Printf("[UPSTREAM-ABORT] Obrada zahteva %s %s je prekinuta jer je pozivalac otkazao zahtev",
+					r.Method, r.URL.Path)
 				return
 			}
 
-			log.Printf("[TIMEOUT] Isteklo maksimalno vreme cekanja (%s) za zahtev %s %s",
-				timeout, r.Method, r.URL.Path)
+			log.Printf("[UPSTREAM-ABORT] Isteklo maksimalno vreme cekanja (fromHeader=%v, rok=%s) za zahtev %s %s — prekid obrade",
+				fromHeader, deadline.Format(time.RFC3339), r.Method, r.URL.Path)
 
-			w.Header().Set("X-Response-Timeout-Ms", timeoutMsStr)
+			w.Header().Set("X-Response-Timeout-Ms", effectiveMsStr)
 			w.Header().Set("X-Response-Timeout-Exceeded", "true")
+			w.Header().Set(HeaderProcessingAborted, "true")
 			WriteError(
 				w,
 				http.StatusGatewayTimeout,
-				fmt.Sprintf("Isteklo je maksimalno vreme cekanja na odgovor (%s). Zavisni servis nije odgovorio na vreme; pokusajte ponovo kasnije.", timeout),
+				fmt.Sprintf("Isteklo je maksimalno vreme cekanja na odgovor (%s). Obrada zahteva je prekinuta; pokusajte ponovo kasnije.", timeout),
 			)
 		}
 	})

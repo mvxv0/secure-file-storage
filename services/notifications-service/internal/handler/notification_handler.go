@@ -32,6 +32,11 @@ func (h *NotificationHandler) GetNotifications(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := httputil.CheckDeadline(r.Context(), "notifications-service", "get_notifications"); err != nil {
+		httputil.WriteAbortedResponse(w, "notifications-service", "get_notifications")
+		return
+	}
+
 	notifications, err := h.notificationService.GetUserNotifications(r.Context(), claims.UserID)
 	if err != nil {
 		if errors.Is(err, repository.ErrDatabaseNotConnected) {
@@ -70,6 +75,11 @@ func (h *NotificationHandler) CreateNotification(w http.ResponseWriter, r *http.
 	// samo administrator moze da prosledi tudji userId; redovan korisnik uvek kreira za sebe
 	if input.UserID == "" || claims.Role != "A" {
 		input.UserID = claims.UserID
+	}
+
+	if err := httputil.CheckDeadline(r.Context(), "notifications-service", "create_notification"); err != nil {
+		httputil.WriteAbortedResponse(w, "notifications-service", "create_notification")
+		return
 	}
 
 	notif, err := h.notificationService.CreateNotification(r.Context(), input)

@@ -76,7 +76,11 @@ func newServiceProxy(targetURL string, serviceName string, transport http.RoundT
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), overallTimeout)
 		defer cancel()
-		proxy.ServeHTTP(w, r.WithContext(ctx))
+
+		outReq := r.WithContext(ctx)
+		// Prosledjivanje krajnjeg roka obrade zavisnom servisu (zahtev 2.6.7 / US 07.06)
+		commonhttp.PropagateDeadline(ctx, outReq)
+		proxy.ServeHTTP(w, outReq)
 	})
 }
 
