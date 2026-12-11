@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 
+	"github.com/mvxv0/secure-file-storage/common/events"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/model"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/repository"
 )
@@ -15,11 +17,25 @@ var (
 )
 
 type FolderService struct {
-	repo *repository.FolderRepository
+	repo     *repository.FolderRepository
+	eventBus *events.EventBus
 }
 
 func NewFolderService(repo *repository.FolderRepository) *FolderService {
 	return &FolderService{repo: repo}
+}
+
+func (s *FolderService) SetEventBus(bus *events.EventBus) {
+	s.eventBus = bus
+}
+
+func (s *FolderService) publishFolderEvent(subject string, payload events.FolderEventPayload) {
+	if s.eventBus == nil {
+		return
+	}
+	if err := s.eventBus.Publish(subject, payload); err != nil {
+		log.Printf("[FILES-SERVICE] Upozorenje: neuspesno objavljivanje NATS dogadjaja '%s': %v", subject, err)
+	}
 }
 
 type CreateFolderInput struct {
@@ -75,6 +91,14 @@ func (s *FolderService) CreateFolder(ctx context.Context, ownerID string, input 
 	if err := s.repo.Create(ctx, folder); err != nil {
 		return nil, err
 	}
+
+	// Asinhrono obavestavanje ostalih servisa o kreiranju foldera (zahtev 2.9 / US 07.01)
+	s.publishFolderEvent(events.SubjectFolderCreated, events.FolderEventPayload{
+		FolderID:       folder.ID,
+		OwnerID:        folder.OwnerID,
+		ParentFolderID: folder.ParentFolderID,
+		Name:           folder.Name,
+	})
 
 	return folder, nil
 }
@@ -143,6 +167,20 @@ func (s *FolderService) RenameFolder(ctx context.Context, ownerID, folderID, new
 		return nil, repository.ErrFolderAlreadyExists
 	}
 
-	return s.repo.Rename(ctx, folderID, cleanName)
-}
+	oldName := folder.Name
+	updated, err := s.repo.Rename(ctx, folderID, cleanName)
+	if err != nil {
+		return nil, err
+	}
 
+	// Asinhrono obavestavanje ostalih servisa o preimenovanju foldera
+	s.publishFolderEvent(events.SubjectFolderRenamed, events.FolderEventPayload{
+		FolderID:       updated.ID,
+		OwnerID:        updated.OwnerID,
+		ParentFolderID: updated.ParentFolderID,
+		Name:           updated.Name,
+		OldName:        oldName,
+	})
+
+	return updated, nil
+}

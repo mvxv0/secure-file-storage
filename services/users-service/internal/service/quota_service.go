@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mvxv0/secure-file-storage/common/events"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/config"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/model"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/repository"
@@ -26,12 +27,26 @@ var (
 type QuotaService struct {
 	userRepo  *repository.UserRepository
 	quotaRepo *repository.QuotaRepository
+	eventBus  *events.EventBus
 }
 
 func NewQuotaService(userRepo *repository.UserRepository, quotaRepo *repository.QuotaRepository) *QuotaService {
 	return &QuotaService{
 		userRepo:  userRepo,
 		quotaRepo: quotaRepo,
+	}
+}
+
+func (s *QuotaService) SetEventBus(bus *events.EventBus) {
+	s.eventBus = bus
+}
+
+func (s *QuotaService) publishQuotaEvent(subject string, payload events.QuotaEventPayload) {
+	if s.eventBus == nil {
+		return
+	}
+	if err := s.eventBus.Publish(subject, payload); err != nil {
+		log.Printf("[USERS-SERVICE] Upozorenje: neuspesno objavljivanje NATS dogadjaja '%s': %v", subject, err)
 	}
 }
 
@@ -109,7 +124,22 @@ func (s *QuotaService) ApproveRequest(ctx context.Context, adminID, requestID st
 		return nil, fmt.Errorf("greska pri azuriranju kvote korisnika: %w", err)
 	}
 
-	return s.quotaRepo.UpdateStatus(ctx, req.ID, model.QuotaStatusApproved, adminID)
+	updated, err := s.quotaRepo.UpdateStatus(ctx, req.ID, model.QuotaStatusApproved, adminID)
+	if err != nil {
+		return nil, err
+	}
+
+	s.publishQuotaEvent(events.SubjectQuotaApproved, events.QuotaEventPayload{
+		RequestID:      updated.ID,
+		UserID:         updated.UserID,
+		UserEmail:      updated.UserEmail,
+		AdminID:        adminID,
+		CurrentQuota:   updated.CurrentQuota,
+		RequestedQuota: updated.RequestedQuota,
+		Status:         string(updated.Status),
+	})
+
+	return updated, nil
 }
 
 // RejectRequest odbija zahtev bez izmene kvote korisnika
@@ -122,7 +152,22 @@ func (s *QuotaService) RejectRequest(ctx context.Context, adminID, requestID str
 		return nil, ErrRequestAlreadyHandled
 	}
 
-	return s.quotaRepo.UpdateStatus(ctx, req.ID, model.QuotaStatusRejected, adminID)
+	updated, err := s.quotaRepo.UpdateStatus(ctx, req.ID, model.QuotaStatusRejected, adminID)
+	if err != nil {
+		return nil, err
+	}
+
+	s.publishQuotaEvent(events.SubjectQuotaRejected, events.QuotaEventPayload{
+		RequestID:      updated.ID,
+		UserID:         updated.UserID,
+		UserEmail:      updated.UserEmail,
+		AdminID:        adminID,
+		CurrentQuota:   updated.CurrentQuota,
+		RequestedQuota: updated.RequestedQuota,
+		Status:         string(updated.Status),
+	})
+
+	return updated, nil
 }
 
 // EnsureDefaultAdmin kreira podrazumevani administratorski nalog pri pokretanju ako jos ne postoji u bazi
