@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
+	"github.com/mvxv0/secure-file-storage/common/events"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/common/tlsutil"
 	"github.com/mvxv0/secure-file-storage/services/users-service/internal/config"
@@ -46,6 +47,15 @@ func main() {
 	quotaHandler := handler.NewQuotaHandler(quotaService)
 	internalHandler := handler.NewInternalHandler(userRepo)
 
+	// Povezivanje na NATS broker za asinhrono objavljivanje dogadjaja o kvotama (zahtev 2.9 / US 07.01)
+	eventBus, natsErr := events.Connect("", "users-service")
+	if natsErr != nil {
+		log.Printf("[USERS-SERVICE] Upozorenje: NATS broker trenutno nije dostupan (%v). Servis nastavlja rad bez emitovanja dogadjaja.", natsErr)
+	} else {
+		defer eventBus.Close()
+		quotaService.SetEventBus(eventBus)
+	}
+
 	// automatsko kreiranje podrazumevanog admin naloga ako ne postoji u bazi
 	if mongoDB != nil && mongoDB.DB != nil {
 		seedCtx, seedCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -67,9 +77,15 @@ func main() {
 			mongoStatus = "disconnected"
 		}
 
+		natsStatus := "disconnected"
+		if eventBus.IsConnected() {
+			natsStatus = "connected"
+		}
+
 		httputil.WriteSuccess(w, http.StatusOK, "users-service je aktivan", map[string]string{
 			"service": "users-service",
 			"mongodb": mongoStatus,
+			"nats":    natsStatus,
 			"smtp":    cfg.SMTPHost + ":" + cfg.SMTPPort,
 			"time":    time.Now().Format(time.RFC3339),
 		})

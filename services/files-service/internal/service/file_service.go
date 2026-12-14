@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mvxv0/secure-file-storage/common/events"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/client"
 	"github.com/mvxv0/secure-file-storage/services/files-service/internal/model"
@@ -59,6 +60,7 @@ type FileService struct {
 	folderRepo   *repository.FolderRepository
 	store        storage.ObjectStore
 	quotaClient  client.QuotaClient
+	eventBus     *events.EventBus
 	defaultQuota int64
 }
 
@@ -75,6 +77,19 @@ func NewFileService(
 		store:        store,
 		quotaClient:  quotaClient,
 		defaultQuota: defaultQuota,
+	}
+}
+
+func (s *FileService) SetEventBus(bus *events.EventBus) {
+	s.eventBus = bus
+}
+
+func (s *FileService) publishFileEvent(subject string, payload events.FileEventPayload) {
+	if s.eventBus == nil {
+		return
+	}
+	if err := s.eventBus.Publish(subject, payload); err != nil {
+		log.Printf("[FILES-SERVICE] Upozorenje: neuspesno objavljivanje NATS dogadjaja '%s': %v", subject, err)
 	}
 }
 
@@ -208,6 +223,19 @@ func (s *FileService) UploadFile(ctx context.Context, ownerID string, input Uplo
 	// 4. Sinhrono azuriranje zauzeca kvote kod users-service-a
 	s.syncQuotaUsed(ctx, ownerID)
 
+	// 5. Asinhrono objavljivanje dogadjaja o otpremanju datoteke
+	s.publishFileEvent(events.SubjectFileUploaded, events.FileEventPayload{
+		FileID:     fileMeta.ID,
+		OwnerID:    fileMeta.OwnerID,
+		FolderID:   fileMeta.ParentFolderID,
+		Name:       fileMeta.Name,
+		MimeType:   fileMeta.MimeType,
+		Size:       fileMeta.Size,
+		Version:    fileMeta.Version,
+		ContentRef: fileMeta.ContentRef,
+		Checksum:   fileMeta.Checksum,
+	})
+
 	return fileMeta, false, nil
 }
 
@@ -279,6 +307,19 @@ func (s *FileService) replaceWithNewVersion(
 
 	// 4. Sinhrono azuriranje zauzeca kvote kod users-service-a
 	s.syncQuotaUsed(ctx, ownerID)
+
+	// 5. Asinhrono objavljivanje dogadjaja o novoj verziji datoteke (zahtev 2.9 / US 07.01)
+	s.publishFileEvent(events.SubjectFileVersionUploaded, events.FileEventPayload{
+		FileID:     existing.ID,
+		OwnerID:    existing.OwnerID,
+		FolderID:   existing.ParentFolderID,
+		Name:       existing.Name,
+		MimeType:   existing.MimeType,
+		Size:       existing.Size,
+		Version:    existing.Version,
+		ContentRef: existing.ContentRef,
+		Checksum:   existing.Checksum,
+	})
 
 	return existing, nil
 }
@@ -483,7 +524,25 @@ func (s *FileService) RenameFile(ctx context.Context, ownerID, fileID, newName s
 		return nil, repository.ErrFileAlreadyExists
 	}
 
-	return s.fileRepo.Rename(ctx, fileID, cleanName)
+	oldName := existing.Name
+	updated, err := s.fileRepo.Rename(ctx, fileID, cleanName)
+	if err != nil {
+		return nil, err
+	}
+
+	// Asinhrono objavljivanje dogadjaja o preimenovanju datoteke (zahtev 2.9 / US 07.01)
+	s.publishFileEvent(events.SubjectFileRenamed, events.FileEventPayload{
+		FileID:   updated.ID,
+		OwnerID:  updated.OwnerID,
+		FolderID: updated.ParentFolderID,
+		Name:     updated.Name,
+		OldName:  oldName,
+		MimeType: updated.MimeType,
+		Size:     updated.Size,
+		Version:  updated.Version,
+	})
+
+	return updated, nil
 }
 
 // GetFilesInFolder vraca sve datoteke korisnika u izabranom folderu (ili u root-u ako je folderID == nil)

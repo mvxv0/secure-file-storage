@@ -93,6 +93,26 @@ services:
     networks:
       - backend
 
+  # NATS message broker sa JetStream-om za asinhronu Pub/Sub komunikaciju izmedju servisa 
+  nats:
+    image: nats:2.10-alpine
+    container_name: gdrive-nats
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "4222:4222" # NATS klijentski port
+      - "8222:8222" # HTTP monitoring (http://localhost:8222)
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - backend
+
   # neo4j (sharing) dodajemo kad se implementira taj servis
 
   # ---------------- mikroservisi ----------------
@@ -108,6 +128,7 @@ services:
       MONGO_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo:27017/?authSource=admin
       SMTP_HOST: mailhog
       SMTP_PORT: "1025"
+      NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/users-service.crt
       INTERNAL_TLS_KEY_FILE: certs/users-service.key
@@ -120,6 +141,8 @@ services:
         condition: service_healthy
       mailhog:
         condition: service_started
+      nats:
+        condition: service_healthy
 
   files-service:
     <<: *go-service
@@ -136,6 +159,7 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-files-bucket}
       MINIO_USE_SSL: "false"
       USERS_SERVICE_URL: https://users-service:8081
+      NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/files-service.crt
       INTERNAL_TLS_KEY_FILE: certs/files-service.key
@@ -150,6 +174,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      nats:
+        condition: service_healthy
       users-service:
         condition: service_started
 
@@ -161,6 +187,7 @@ services:
     container_name: gdrive-sharing-service
     environment:
       SHARING_SERVICE_PORT: "8083"
+      NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/sharing-service.crt
       INTERNAL_TLS_KEY_FILE: certs/sharing-service.key
@@ -168,6 +195,9 @@ services:
       - "8083:8083"
     volumes:
       - ./certs:/app/certs:ro
+    depends_on:
+      nats:
+        condition: service_healthy
 
   notifications-service:
     <<: *go-service
@@ -179,6 +209,7 @@ services:
       NOTIFICATIONS_SERVICE_PORT: "8084"
       CASSANDRA_HOSTS: cassandra:9042
       CASSANDRA_KEYSPACE: ${CASSANDRA_KEYSPACE:-notifications_ks}
+      NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/notifications-service.crt
       INTERNAL_TLS_KEY_FILE: certs/notifications-service.key
@@ -189,6 +220,8 @@ services:
     depends_on:
       cassandra:
         condition: service_started
+      nats:
+        condition: service_healthy
 
   analytics-service:
     <<: *go-service
@@ -198,6 +231,7 @@ services:
     container_name: gdrive-analytics-service
     environment:
       ANALYTICS_SERVICE_PORT: "8085"
+      NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/analytics-service.crt
       INTERNAL_TLS_KEY_FILE: certs/analytics-service.key
@@ -205,6 +239,9 @@ services:
       - "8085:8085"
     volumes:
       - ./certs:/app/certs:ro
+    depends_on:
+      nats:
+        condition: service_healthy
 
   # ---------------- api gateway (jedina ulazna tacka za klijenta) ----------------
 
@@ -242,3 +279,4 @@ volumes:
   files_data:
   minio_data:
   cassandra_data:
+  nats_data:

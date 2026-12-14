@@ -8,6 +8,7 @@ import (
 
 	"github.com/mvxv0/secure-file-storage/common/auth"
 	"github.com/mvxv0/secure-file-storage/common/circuitbreaker"
+	"github.com/mvxv0/secure-file-storage/common/events"
 	"github.com/mvxv0/secure-file-storage/common/httpclient"
 	"github.com/mvxv0/secure-file-storage/common/httputil"
 	"github.com/mvxv0/secure-file-storage/common/tlsutil"
@@ -80,6 +81,16 @@ func main() {
 	folderService := service.NewFolderService(folderRepo)
 	fileService := service.NewFileService(fileRepo, folderRepo, fileStore, usersClient, cfg.DefaultStorageQuota)
 
+	// Povezivanje na NATS broker za asinhrono objavljivanje dogadjaja (zahtev 2.9 / US 07.01)
+	eventBus, natsErr := events.Connect("", "files-service")
+	if natsErr != nil {
+		log.Printf("[FILES-SERVICE] Upozorenje: NATS broker trenutno nije dostupan (%v). Servis nastavlja rad bez emitovanja dogadjaja.", natsErr)
+	} else {
+		defer eventBus.Close()
+		folderService.SetEventBus(eventBus)
+		fileService.SetEventBus(eventBus)
+	}
+
 	folderHandler := handler.NewFolderHandler(folderService, fileService)
 	fileHandler := handler.NewFileHandler(fileService)
 
@@ -102,11 +113,17 @@ func main() {
 			}
 		}
 
+		natsStatus := "disconnected"
+		if eventBus.IsConnected() {
+			natsStatus = "connected"
+		}
+
 		httputil.WriteSuccess(w, http.StatusOK, "files-service je aktivan", map[string]interface{}{
 			"service":             "files-service",
 			"mongodb":             mongoStatus,
 			"storageBackend":      storageType,
 			"objectStore":         objectStoreStatus,
+			"nats":                natsStatus,
 			"usersServiceCircuit": usersCB.Stats(),
 			"time":                time.Now().Format(time.RFC3339),
 		})
