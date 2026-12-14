@@ -6,7 +6,8 @@ import { FolderService } from '../../services/folder.service';
 import { FileService } from '../../services/file.service';
 import { NotificationService } from '../../services/notification.service';
 import { QuotaService } from '../../services/quota.service';
-import { Folder, FileMetadata, User, NotificationItem, QuotaRequest } from '../../models/types';
+import { GroupService } from '../../services/group.service';
+import { Folder, FileMetadata, User, NotificationItem, QuotaRequest, GroupItem } from '../../models/types';
 
 interface BreadcrumbItem {
   id: string | null;
@@ -82,6 +83,14 @@ export class DriveComponent implements OnInit {
   isAdminLoading = signal<boolean>(false);
   adminError = signal<string | null>(null);
 
+  // Grupe korisnika (zahtev 1.10 / US 04.01)
+  isGroupsModalOpen = signal<boolean>(false);
+  myGroups = signal<GroupItem[]>([]);
+  newGroupName = '';
+  isGroupsLoading = signal<boolean>(false);
+  groupsError = signal<string | null>(null);
+  groupsSuccess = signal<string | null>(null);
+
   // Poruke i status
   errorMessage = signal<string | null>(null);
   successMessage = signal<string | null>(null);
@@ -93,7 +102,8 @@ export class DriveComponent implements OnInit {
     private folderService: FolderService,
     private fileService: FileService,
     private notificationService: NotificationService,
-    private quotaService: QuotaService
+    private quotaService: QuotaService,
+    private groupService: GroupService
   ) { }
 
   ngOnInit(): void {
@@ -691,6 +701,63 @@ export class DriveComponent implements OnInit {
       error: (err) => {
         this.isProfileLoading.set(false);
         this.errorMessage.set(err.error?.error || 'Greska pri izmeni podataka naloga.');
+      }
+    });
+  }
+
+  // ---------- Grupe korisnika (zahtev 1.10 / US 04.01) ----------
+
+  openGroupsModal(): void {
+    this.isGroupsModalOpen.set(true);
+    this.groupsError.set(null);
+    this.groupsSuccess.set(null);
+    this.newGroupName = '';
+    this.loadMyGroups();
+  }
+
+  closeGroupsModal(): void {
+    this.isGroupsModalOpen.set(false);
+    this.groupsError.set(null);
+    this.groupsSuccess.set(null);
+  }
+
+  loadMyGroups(): void {
+    this.isGroupsLoading.set(true);
+    this.groupsError.set(null);
+    this.groupService.getMyGroups().subscribe({
+      next: (res) => {
+        this.isGroupsLoading.set(false);
+        if (res.success && res.data) {
+          this.myGroups.set(res.data);
+        }
+      },
+      error: (err) => {
+        this.isGroupsLoading.set(false);
+        this.groupsError.set(err.error?.error || 'Servis za grupe trenutno nije dostupan.');
+      }
+    });
+  }
+
+  createGroup(): void {
+    const trimmed = this.newGroupName.trim();
+    if (trimmed.length < 2 || trimmed.length > 80 || /[<>\/\\"'`]/.test(trimmed)) {
+      this.groupsError.set('Naziv grupe mora imati izmedju 2 i 80 karaktera i ne sme sadrzati nedozvoljene znakove.');
+      return;
+    }
+
+    this.groupsError.set(null);
+    this.groupsSuccess.set(null);
+    this.groupService.createGroup(trimmed).subscribe({
+      next: (res) => {
+        if (res.success && res.data) {
+          this.newGroupName = '';
+          this.groupsSuccess.set(res.message || 'Grupa je uspesno kreirana!');
+          this.myGroups.update(list => [res.data!, ...list]);
+          setTimeout(() => this.groupsSuccess.set(null), 3000);
+        }
+      },
+      error: (err) => {
+        this.groupsError.set(err.error?.error || 'Greska pri kreiranju grupe.');
       }
     });
   }

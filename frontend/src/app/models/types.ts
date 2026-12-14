@@ -68,3 +68,11 @@ export interface QuotaRequest {
   createdAt: string;
 }
 
+export interface GroupItem {
+  id: string;
+  name: string;
+  ownerId: string;
+  memberCount: number;
+  createdAt: string;
+}
+

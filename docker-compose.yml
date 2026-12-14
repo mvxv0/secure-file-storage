@@ -113,7 +113,28 @@ services:
     networks:
       - backend
 
-  # neo4j (sharing) dodajemo kad se implementira taj servis
+  # Neo4j graf baza podataka za sharing-service (grupe korisnika i graf pristupa - zahtev 1.10 / US 04.01)
+  neo4j:
+    image: neo4j:5-community
+    container_name: gdrive-neo4j
+    restart: unless-stopped
+    ports:
+      - "7474:7474" # Neo4j Web Browser (http://localhost:7474)
+      - "7687:7687" # Bolt protokol za Go drajver
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-password}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - backend
 
   # ---------------- mikroservisi ----------------
 
@@ -187,6 +208,9 @@ services:
     container_name: gdrive-sharing-service
     environment:
       SHARING_SERVICE_PORT: "8083"
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-password}
       NATS_URL: nats://nats:4222
       INTERNAL_TLS_ENABLED: "true"
       INTERNAL_TLS_CERT_FILE: certs/sharing-service.crt
@@ -196,6 +220,8 @@ services:
     volumes:
       - ./certs:/app/certs:ro
     depends_on:
+      neo4j:
+        condition: service_started
       nats:
         condition: service_healthy
 
@@ -280,3 +306,4 @@ volumes:
   minio_data:
   cassandra_data:
   nats_data:
+  neo4j_data:
