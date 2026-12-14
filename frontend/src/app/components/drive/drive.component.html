@@ -16,6 +16,10 @@
         + Kvota
       </button>
 
+      <button class="btn btn-outline" *ngIf="user()" (click)="openGroupsModal()" title="Moje grupe korisnika">
+        👥 Grupe
+      </button>
+
       <button class="btn btn-admin" *ngIf="user()?.role === 'A'" (click)="openAdminPanel()">
         ⚙ Admin panel
       </button>
@@ -435,6 +439,54 @@
 
     <div class="modal-actions">
       <button class="btn btn-primary" (click)="closePreviewModal()">Zatvori</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal za kreiranje i pregled grupa korisnika (zahtev 1.10 / US 04.01) -->
+<div class="modal-backdrop" *ngIf="isGroupsModalOpen()" (click)="closeGroupsModal()">
+  <div class="modal-card" (click)="$event.stopPropagation()" style="max-width: 540px;">
+    <div class="notif-header">
+      <h3>Moje grupe korisnika</h3>
+      <button class="btn btn-outline btn-sm" (click)="loadMyGroups()">Osveži</button>
+    </div>
+
+    <div *ngIf="groupsError()" class="alert alert-error">{{ groupsError() }}</div>
+    <div *ngIf="groupsSuccess()" class="alert alert-success">{{ groupsSuccess() }}</div>
+
+    <div class="form-group" style="display: flex; gap: 8px; margin-bottom: 16px;">
+      <input
+        type="text"
+        [(ngModel)]="newGroupName"
+        placeholder="Naziv nove grupe (npr. Projektni tim)..."
+        (keyup.enter)="createGroup()"
+        style="flex: 1;"
+      />
+      <button class="btn btn-primary" (click)="createGroup()">+ Kreiraj</button>
+    </div>
+
+    <div *ngIf="isGroupsLoading()" class="notif-empty">
+      Učitavanje grupa iz Neo4j graf baze...
+    </div>
+
+    <div *ngIf="!isGroupsLoading() && myGroups().length === 0" class="notif-empty">
+      Još niste kreirali nijednu grupu korisnika.
+    </div>
+
+    <div class="notif-list" *ngIf="!isGroupsLoading() && myGroups().length > 0">
+      <div *ngFor="let g of myGroups()" class="notif-item">
+        <div class="notif-top">
+          <strong>👥 {{ g.name }}</strong>
+          <span class="notif-time">{{ g.createdAt | date:'dd.MM.yyyy HH:mm' }}</span>
+        </div>
+        <div class="notif-msg" style="font-size: 13px; color: #5f6368;">
+          Članova: {{ g.memberCount }}
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-outline" (click)="closeGroupsModal()">Zatvori</button>
     </div>
   </div>
 </div>
